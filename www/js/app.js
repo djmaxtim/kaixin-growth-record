@@ -1,0 +1,1210 @@
+(function () {
+  const D = window.KaixinDate;
+  const S = window.KaixinStorage;
+  const P = window.KaixinPoster;
+
+  S.initStorageIfNeeded();
+
+  const state = {
+    tab: 'daily', // 'daily' | 'vaccine' | 'stats'
+    currentDate: D.getTodayStr(),
+    vaccineTab: 'records', // 'records' | 'presets'
+    statsMode: 'week', // 'week' | 'month'
+    weekAnchor: D.getTodayStr(),
+    monthAnchor: D.getYearMonthStr(D.getTodayStr()),
+    onlyRecorded: true,
+    lastPosterUrl: ''
+  };
+
+  const mainEl = document.getElementById('mainContent');
+  const modalOverlay = document.getElementById('modalOverlay');
+  const modalSheet = document.getElementById('modalSheet');
+  const posterOverlay = document.getElementById('posterOverlay');
+  const posterImg = document.getElementById('posterImg');
+  const posterTitle = document.getElementById('posterTitle');
+  const avatarInput = document.getElementById('avatarFileInput');
+  const toastEl = document.getElementById('toast');
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 1800);
+  }
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function avatarHtml(profile, extraClass) {
+    const cls = profile.gender === '女宝宝' ? 'avatar-girl' : 'avatar-boy';
+    const inner = profile.avatarUrl
+      ? `<img src="${esc(profile.avatarUrl)}" alt="宝宝头像" />`
+      : `<span>${esc(profile.avatarEmoji || (profile.gender === '女宝宝' ? '👧' : '👶'))}</span>`;
+    return `<div class="baby-avatar ${cls} ${extraClass || ''}">${inner}</div>`;
+  }
+
+  function openSheet(html) {
+    modalSheet.innerHTML = html;
+    modalOverlay.classList.remove('hidden');
+  }
+
+  function closeSheet() {
+    modalOverlay.classList.add('hidden');
+    modalSheet.innerHTML = '';
+  }
+
+  modalOverlay.addEventListener('click', (e) => {
+    if (e.target === modalOverlay) closeSheet();
+  });
+
+  document.getElementById('closePosterBtn').addEventListener('click', () => {
+    posterOverlay.classList.add('hidden');
+  });
+
+  posterOverlay.addEventListener('click', (e) => {
+    if (e.target === posterOverlay) posterOverlay.classList.add('hidden');
+  });
+
+  /* 底部导航切换 */
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.tab = btn.dataset.tab;
+      document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+      mainEl.scrollTop = 0;
+    });
+  });
+
+  /* 渲染入口 */
+  function render() {
+    if (state.tab === 'daily') renderDaily();
+    else if (state.tab === 'vaccine') renderVaccine();
+    else renderStats();
+  }
+
+  /* ==================== 1. 今日记录页 ==================== */
+  function renderDaily() {
+    const profile = S.getProfile();
+    const record = S.getDailyRecord(state.currentDate);
+    record.sleeps = (record.sleeps || []).map((s) => {
+      const mins = s.duration != null ? s.duration : D.calcSleepMinutes(s.startTime, s.endTime);
+      return Object.assign({}, s, { duration: mins, durationText: D.formatMinutes(mins) });
+    });
+    const summary = S.summarizeDay(record);
+    const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, state.currentDate);
+    const ageDetail = D.formatAgeDetail(profile.birthDate, state.currentDate);
+    const isToday = state.currentDate === D.getTodayStr();
+    const weatherObj = S.WEATHER_OPTIONS.find((w) => w.label === record.weather) || S.WEATHER_OPTIONS[0];
+    const moodObj = S.MOOD_OPTIONS.find((m) => m.label === record.mood) || S.MOOD_OPTIONS[0];
+    const tVal = parseFloat(record.temperature);
+    const tempCls = !isNaN(tVal) && tVal >= 38 ? 'temp-high' : !isNaN(tVal) && tVal >= 37.3 ? 'temp-warn' : 'temp-normal';
+
+    const allWeights = S.getWeights();
+    const latestW = S.getLatestWeight(state.currentDate);
+    const todayWeights = allWeights.filter((w) => w.date === state.currentDate);
+    let weightDelta = '';
+    if (latestW) {
+      const idx = allWeights.findIndex((w) => w.id === latestW.id);
+      const prev = idx >= 0 ? allWeights[idx + 1] : null;
+      if (prev) {
+        const diff = +(latestW.weight - prev.weight).toFixed(2);
+        weightDelta = diff > 0 ? `较上次 +${diff}kg` : diff < 0 ? `较上次 ${diff}kg` : '与上次持平';
+      }
+    }
+
+    mainEl.innerHTML = `
+      <div class="hero-bg">
+        <div class="baby-card" id="openProfileBtn">
+          <div class="baby-left">
+            ${avatarHtml(profile)}
+            <div style="min-width:0">
+              <div class="baby-name-row">
+                <span class="baby-name">${esc(profile.name || '开心')}</span>
+                <span class="gender-badge ${profile.gender === '女宝宝' ? 'badge-girl' : 'badge-boy'}">${profile.gender === '女宝宝' ? '♀ 女宝宝' : '♂ 男宝宝'}</span>
+              </div>
+              <div class="baby-meta">出生日：${esc(profile.birthDate || '点击设置')} · ${esc(ageDetail)}</div>
+            </div>
+          </div>
+          <div class="days-box">
+            <span class="days-label">出生第</span>
+            <div><span class="days-num">${daysSinceBirth}</span><span class="days-unit">天</span></div>
+          </div>
+        </div>
+
+        <div class="date-bar">
+          <button class="date-arrow" id="prevDayBtn">‹ 前一天</button>
+          <div class="date-center">
+            <span class="date-text">${state.currentDate}</span>
+            <span class="date-sub">${D.getWeekdayLabel(state.currentDate)}</span>
+            <input type="date" class="date-native-input" id="dailyDateInput" value="${state.currentDate}" />
+          </div>
+          <div class="date-right-group">
+            ${!isToday ? '<button class="today-dot" id="backTodayBtn">今</button>' : ''}
+            <button class="date-arrow" id="nextDayBtn">后一天 ›</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="container">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <div class="card-icon" style="background:#FFF4E0">🌤️</div>
+              <span class="card-title">当日状态</span>
+            </div>
+            <span class="card-subtitle">点击修改</span>
+          </div>
+          <div class="status-grid" id="openStatusBtn">
+            <div class="status-item">
+              <span class="status-label">当日天气</span>
+              <span class="status-val">${weatherObj.icon} ${esc(record.weather)}</span>
+            </div>
+            <div class="status-divider"></div>
+            <div class="status-item">
+              <span class="status-label">精神状态</span>
+              <span class="status-val">${moodObj.icon} ${esc(record.mood)}</span>
+            </div>
+            <div class="status-divider"></div>
+            <div class="status-item">
+              <span class="status-label">当日体温</span>
+              <span class="status-val ${tempCls}">${esc(record.temperature || '36.6')}°C</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="summary-strip">
+          <div class="summary-tile tile-peach"><span class="tile-val">${summary.totalMilk}ml</span><span class="tile-label">总奶量(${summary.feedingCount}次)</span></div>
+          <div class="summary-tile tile-blue"><span class="tile-val">${summary.peeCount}/${summary.poopCount}</span><span class="tile-label">小便/大便</span></div>
+          <div class="summary-tile tile-purple"><span class="tile-val">${summary.totalSleepText}</span><span class="tile-label">总睡眠</span></div>
+          <div class="summary-tile tile-mint"><span class="tile-val">${summary.supplementCount}项</span><span class="tile-label">今日补剂</span></div>
+        </div>
+
+        ${renderDailyCard('🍼', '#FFF0EB', '喝奶记录', `共 ${summary.totalMilk} ml`, 'feeding', '+ 记喝奶', record.feedings, (it) => `
+          <div class="record-time">${esc(it.time)}</div>
+          <div class="record-main" data-edit="feeding" data-id="${it.id}">
+            <div class="record-top">
+              <span class="record-strong">${it.amount} ml</span>
+              <span class="tag tag-peach">${esc(it.type)}</span>
+              ${it.recordedBy ? `<span class="recorder-pill">${esc(it.recordedBy)}记</span>` : ''}
+            </div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="feedings" data-id="${it.id}">×</button>
+        `)}
+
+        ${renderDailyCard('🧷', '#ECF6FF', '纸尿裤记录', `小便${summary.peeCount} · 大便${summary.poopCount}`, 'diaper', '+ 换尿裤', record.diapers, (it) => `
+          <div class="record-time">${esc(it.time)}</div>
+          <div class="record-main" data-edit="diaper" data-id="${it.id}">
+            <div class="record-top">
+              <span class="tag ${it.type === 'poop' ? 'tag-amber' : it.type === 'both' ? 'tag-pink' : 'tag-blue'}">${it.type === 'poop' ? '💩 大便' : it.type === 'both' ? '🧷 大小便' : '💧 小便'}</span>
+              ${it.recordedBy ? `<span class="recorder-pill">${esc(it.recordedBy)}记</span>` : ''}
+            </div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="diapers" data-id="${it.id}">×</button>
+        `)}
+
+        ${renderDailyCard('💊', '#E9FAF3', '每日补剂', `已记录 ${summary.supplementCount} 项`, 'supplement', '+ 记补剂', record.supplements, (it) => `
+          <div class="record-time">${esc(it.time)}</div>
+          <div class="record-main" data-edit="supplement" data-id="${it.id}">
+            <div class="record-top">
+              <span class="tag tag-mint">${esc(it.category)}</span>
+              ${it.dose ? `<span class="record-sub">${esc(it.dose)}</span>` : ''}
+              ${it.recordedBy ? `<span class="recorder-pill">${esc(it.recordedBy)}记</span>` : ''}
+            </div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="supplements" data-id="${it.id}">×</button>
+        `)}
+
+        ${renderDailyCard('😴', '#F3F0FF', '睡眠时间', `共 ${summary.totalSleepText}`, 'sleep', '+ 记睡眠', record.sleeps, (it) => `
+          <div class="record-time wide">${esc(it.startTime)}-${esc(it.endTime)}</div>
+          <div class="record-main" data-edit="sleep" data-id="${it.id}">
+            <div class="record-top">
+              <span class="record-strong">${esc(it.durationText)}</span>
+              <span class="tag tag-purple">${esc(it.type || '小睡')}</span>
+            </div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="sleeps" data-id="${it.id}">×</button>
+        `)}
+
+        ${renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', `${summary.exerciseCount} 项`, 'exercise', '+ 记早教', record.exercises, (it) => `
+          <div class="record-time">${esc(it.time)}</div>
+          <div class="record-main" data-edit="exercise" data-id="${it.id}">
+            <div class="record-top">
+              <span class="tag tag-amber">${esc(it.category)}</span>
+              ${it.duration ? `<span class="record-sub">${it.duration} 分钟</span>` : ''}
+            </div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="exercises" data-id="${it.id}">×</button>
+        `)}
+
+        ${renderDailyCard('🛁', '#FFF0F5', '当日护理', `${summary.careCount} 项`, 'care', '+ 记护理', record.cares, (it) => `
+          <div class="record-time">${esc(it.time)}</div>
+          <div class="record-main" data-edit="care" data-id="${it.id}">
+            <div class="record-top"><span class="tag tag-pink">${esc(it.category)}</span></div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="cares" data-id="${it.id}">×</button>
+        `)}
+
+        <!-- 体重记录（非每日必填） -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <div class="card-icon" style="background:#E9FAF3">⚖️</div>
+              <span class="card-title">体重记录</span>
+              ${latestW ? `<span class="card-subtitle">最新 ${latestW.weight} kg</span>` : ''}
+            </div>
+            <button class="add-btn" data-add="weight">+ 记体重</button>
+          </div>
+          ${latestW ? `
+            <div class="weight-bar">
+              <div>
+                <div style="font-size:13px;font-weight:700;color:#2B7A5D">最近一次测量</div>
+                <div style="font-size:11.5px;color:#7D998E;margin-top:2px">${esc(latestW.date)}${latestW.note ? ' · ' + esc(latestW.note) : ''}</div>
+              </div>
+              <div style="text-align:right">
+                <div class="weight-val">${latestW.weight} <span style="font-size:12px">kg</span></div>
+                ${weightDelta ? `<span class="tag tag-mint" style="margin-top:3px">${weightDelta}</span>` : ''}
+              </div>
+            </div>
+          ` : '<div class="empty-tip">暂无体重记录（称重时随时记录即可）</div>'}
+          ${todayWeights.length ? `
+            <div class="record-list" style="margin-top:10px">
+              ${todayWeights.map((w) => `
+                <div class="record-item">
+                  <div class="record-time">当日</div>
+                  <div class="record-main" data-edit="weight" data-id="${w.id}">
+                    <div class="record-top"><span class="record-strong">${w.weight} kg</span><span class="tag tag-mint">已记录</span></div>
+                    ${w.note ? `<div class="record-note">${esc(w.note)}</div>` : ''}
+                  </div>
+                  <button class="record-del" data-del="weights" data-id="${w.id}">×</button>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    bindDailyEvents();
+  }
+
+  function renderDailyCard(icon, iconBg, title, sub, type, btnText, list, itemFn) {
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-wrap">
+            <div class="card-icon" style="background:${iconBg}">${icon}</div>
+            <span class="card-title">${title}</span>
+            <span class="card-subtitle">${sub}</span>
+          </div>
+          <button class="add-btn" data-add="${type}">${btnText}</button>
+        </div>
+        ${!list.length
+          ? '<div class="empty-tip">暂无记录，点击右上角添加</div>'
+          : `<div class="record-list">${list.map((it) => `<div class="record-item">${itemFn(it)}</div>`).join('')}</div>`}
+      </div>
+    `;
+  }
+
+  function bindDailyEvents() {
+    document.getElementById('openProfileBtn').onclick = openProfileModal;
+    document.getElementById('openStatusBtn').onclick = openStatusModal;
+    document.getElementById('prevDayBtn').onclick = () => {
+      state.currentDate = D.shiftDate(state.currentDate, -1);
+      renderDaily();
+    };
+    document.getElementById('nextDayBtn').onclick = () => {
+      state.currentDate = D.shiftDate(state.currentDate, 1);
+      renderDaily();
+    };
+    const backBtn = document.getElementById('backTodayBtn');
+    if (backBtn) backBtn.onclick = () => { state.currentDate = D.getTodayStr(); renderDaily(); };
+    document.getElementById('dailyDateInput').onchange = (e) => {
+      if (e.target.value) { state.currentDate = e.target.value; renderDaily(); }
+    };
+
+    mainEl.querySelectorAll('[data-add]').forEach((btn) => {
+      btn.onclick = () => openRecordModal(btn.dataset.add, '');
+    });
+    mainEl.querySelectorAll('[data-edit]').forEach((el) => {
+      el.onclick = () => openRecordModal(el.dataset.edit, el.dataset.id);
+    });
+    mainEl.querySelectorAll('[data-del]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!confirm('确定要删除这条记录吗？')) return;
+        const field = btn.dataset.del;
+        const id = btn.dataset.id;
+        if (field === 'weights') {
+          S.saveWeights(S.getWeights().filter((x) => x.id !== id));
+        } else {
+          const rec = S.getDailyRecord(state.currentDate);
+          rec[field] = (rec[field] || []).filter((x) => x.id !== id);
+          S.saveDailyRecord(state.currentDate, rec);
+        }
+        renderDaily();
+        showToast('已删除');
+      };
+    });
+  }
+
+  /* ==================== 2. 疫苗记录页 ==================== */
+  function renderVaccine() {
+    const vaccines = S.getVaccines();
+    const presets = S.VACCINE_SCHEDULE_PRESETS.map((p) =>
+      Object.assign({}, p, { done: vaccines.some((v) => v.name === p.name && v.dose === p.dose) })
+    );
+
+    mainEl.innerHTML = `
+      <div class="container">
+        <div class="banner-green">
+          <div>
+            <div style="font-size:18px;font-weight:800">💉 宝宝疫苗本</div>
+            <div style="font-size:12px;opacity:0.9;margin-top:3px">守护成长的每一次免疫记录</div>
+          </div>
+          <div style="text-align:center;background:rgba(255,255,255,0.2);border-radius:12px;padding:7px 14px">
+            <div style="font-size:21px;font-weight:800;line-height:1.1">${vaccines.length}</div>
+            <div style="font-size:10.5px">已接种剂次</div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div class="mode-switch" style="margin:0;width:210px">
+            <button class="mode-tab ${state.vaccineTab === 'records' ? 'active' : ''}" data-vtab="records">已接种记录</button>
+            <button class="mode-tab ${state.vaccineTab === 'presets' ? 'active' : ''}" data-vtab="presets">常见参考</button>
+          </div>
+          <button class="add-btn" id="addVacBtn">+ 记一针</button>
+        </div>
+
+        ${state.vaccineTab === 'records' ? (
+          !vaccines.length
+            ? '<div class="card"><div class="empty-tip">暂无疫苗记录，点击右上角「+ 记一针」添加</div></div>'
+            : vaccines.map((v) => `
+              <div class="card">
+                <div class="card-header" style="margin-bottom:8px">
+                  <div class="card-title-wrap" data-edit-vac="${v.id}" style="cursor:pointer">
+                    <span class="card-title">${esc(v.name)}</span>
+                    <span class="tag tag-mint">${esc(v.dose || '第1剂')}</span>
+                  </div>
+                  <button class="record-del" data-del-vac="${v.id}">×</button>
+                </div>
+                <div style="background:#FCF9F7;border-radius:11px;padding:10px 12px;font-size:12.5px;color:#5A4B44;line-height:1.8" data-edit-vac="${v.id}">
+                  <div>接种日期：<b>${esc(v.date)}</b></div>
+                  ${v.nextDate ? `<div>下次提醒：<b style="color:#FF7452">${esc(v.nextDate)}</b></div>` : ''}
+                  ${v.location ? `<div>接种地点：${esc(v.location)}</div>` : ''}
+                  ${v.reaction ? `<div>反应备注：${esc(v.reaction)}</div>` : ''}
+                </div>
+              </div>
+            `).join('')
+        ) : `
+          <div class="card">
+            <div style="font-size:12px;color:#9B8E87;margin-bottom:12px">常见婴幼儿疫苗参考（以社区接种本为准），点击右侧可一键录入：</div>
+            <div class="record-list">
+              ${presets.map((p, idx) => `
+                <div class="record-item" style="justify-content:space-between">
+                  <div>
+                    <div class="record-top"><span class="record-strong" style="font-size:14px">${esc(p.name)}</span><span class="tag tag-blue">${esc(p.dose)}</span></div>
+                    <div class="record-note">参考月龄：${esc(p.ageTip)}</div>
+                  </div>
+                  ${p.done ? '<span class="tag tag-mint">✓ 已记录</span>' : `<button class="add-btn" data-preset-vac="${idx}">+ 记录</button>`}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+
+    mainEl.querySelectorAll('[data-vtab]').forEach((b) => {
+      b.onclick = () => { state.vaccineTab = b.dataset.vtab; renderVaccine(); };
+    });
+    document.getElementById('addVacBtn').onclick = () => openVaccineModal(null);
+    mainEl.querySelectorAll('[data-edit-vac]').forEach((el) => {
+      el.onclick = () => {
+        const target = S.getVaccines().find((x) => x.id === el.dataset.editVac);
+        if (target) openVaccineModal(target);
+      };
+    });
+    mainEl.querySelectorAll('[data-preset-vac]').forEach((btn) => {
+      btn.onclick = () => {
+        const p = S.VACCINE_SCHEDULE_PRESETS[Number(btn.dataset.presetVac)];
+        if (p) openVaccineModal({ name: p.name, dose: p.dose, date: D.getTodayStr(), reaction: '无异常' });
+      };
+    });
+    mainEl.querySelectorAll('[data-del-vac]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!confirm('确定要删除这条疫苗记录吗？')) return;
+        S.saveVaccines(S.getVaccines().filter((x) => x.id !== btn.dataset.delVac));
+        renderVaccine();
+        showToast('已删除');
+      };
+    });
+  }
+
+  /* ==================== 3. 成长汇总页 ==================== */
+  function renderStats() {
+    const profile = S.getProfile();
+    const dailyMap = S.getDailyMap();
+    const vaccines = S.getVaccines();
+    const today = D.getTodayStr();
+    const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, today);
+
+    const periodInfo = state.statsMode === 'week'
+      ? D.getWeekDates(state.weekAnchor)
+      : D.getMonthDates(state.monthAnchor);
+    const ps = S.summarizePeriod(periodInfo.dates, dailyMap, vaccines);
+    const isCurrent = state.statsMode === 'week' ? periodInfo.isCurrentWeek : periodInfo.isCurrentMonth;
+    const revDays = ps.days.slice().reverse();
+    const displayDays = state.onlyRecorded ? revDays.filter((d) => d.hasRecord) : revDays;
+
+    const rawWeights = S.getWeights();
+    const weightList = rawWeights.map((item, idx) => {
+      const prev = rawWeights[idx + 1];
+      let deltaText = '';
+      if (prev) {
+        const diff = +(item.weight - prev.weight).toFixed(2);
+        deltaText = diff > 0 ? `+${diff}kg` : diff < 0 ? `${diff}kg` : '持平';
+      }
+      return Object.assign({}, item, {
+        ageText: profile.birthDate ? D.formatAgeDetail(profile.birthDate, item.date) : '',
+        deltaText
+      });
+    });
+    const latestW = rawWeights.length ? String(rawWeights[0].weight) : '';
+    const birthW = parseFloat(profile.birthWeight);
+    const gainFromBirth = latestW && !isNaN(birthW) && birthW > 0
+      ? ((+(latestW - birthW).toFixed(2)) >= 0 ? `+${+(latestW - birthW).toFixed(2)}kg` : `${+(latestW - birthW).toFixed(2)}kg`)
+      : '';
+
+    const isMonth = state.statsMode === 'month';
+
+    mainEl.innerHTML = `
+      <div class="container">
+        <div class="banner-peach" id="statsProfileBtn">
+          <div style="display:flex;align-items:center;gap:11px">
+            ${avatarHtml(profile)}
+            <div>
+              <div style="font-size:17px;font-weight:800">${esc(profile.name || '开心')}的成长汇总</div>
+              <div style="font-size:12px;opacity:0.92;margin-top:3px">已陪伴 ${daysSinceBirth} 天 · 累计记录 ${Object.keys(dailyMap).length} 天</div>
+            </div>
+          </div>
+          <span class="tag" style="background:rgba(255,255,255,0.24);color:#FFF">档案 ›</span>
+        </div>
+
+        <div class="card" style="padding:12px 13px">
+          <div class="mode-switch">
+            <button class="mode-tab ${!isMonth ? 'active' : ''}" data-smode="week">每周汇总</button>
+            <button class="mode-tab ${isMonth ? 'active' : ''}" data-smode="month">每月汇总</button>
+          </div>
+          <div class="period-nav">
+            <button class="date-arrow" id="prevPeriodBtn">‹ ${isMonth ? '上个月' : '上一周'}</button>
+            <div class="date-center">
+              <span class="date-text">${periodInfo.label}</span>
+              ${isCurrent ? `<span class="tag tag-peach" style="height:19px;font-size:10px;margin-top:2px">${isMonth ? '本月' : '本周'}</span>` : ''}
+              ${isMonth ? `<input type="month" class="date-native-input" id="monthPickerInput" value="${state.monthAnchor}" />` : ''}
+            </div>
+            <div class="date-right-group">
+              ${!isCurrent ? '<button class="today-dot" id="backPeriodBtn">今</button>' : ''}
+              <button class="date-arrow" id="nextPeriodBtn">${isMonth ? '下个月' : '下一周'} ›</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <div class="card-icon" style="background:#FFF4E0">📊</div>
+              <span class="card-title">${isMonth ? '本月' : '本周'}数据总览</span>
+            </div>
+            <button class="share-pill-btn" id="genPosterTopBtn">🖼️ 生成分享图</button>
+          </div>
+          <div style="font-size:12px;color:#9B8E87;margin:-5px 0 10px">已记录 ${ps.recordedDays} / ${ps.totalDays} 天</div>
+
+          <div class="kpi-grid">
+            <div class="kpi-box tile-peach"><span class="kpi-num">${ps.totalMilk} ml</span><span class="kpi-label">总奶量 (${ps.totalFeedingCount}次)</span><span class="kpi-sub">日均 ${ps.avgMilk} ml</span></div>
+            <div class="kpi-box tile-purple"><span class="kpi-num">${ps.totalSleepText}</span><span class="kpi-label">总睡眠时长</span><span class="kpi-sub">日均 ${ps.avgSleepHours} 小时</span></div>
+            <div class="kpi-box tile-blue"><span class="kpi-num">${ps.totalPee} / ${ps.totalPoop}</span><span class="kpi-label">纸尿裤 (小便/大便)</span><span class="kpi-sub">共 ${ps.totalPee + ps.totalPoop} 次</span></div>
+            <div class="kpi-box tile-mint"><span class="kpi-num">${ps.totalSupplements} 次</span><span class="kpi-label">每日补剂</span><span class="kpi-sub">早教 ${ps.totalExercises}次 · 护理 ${ps.totalCares}次</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap"><div class="card-icon" style="background:#FFF0EB">🍼</div><span class="card-title">${isMonth ? '本月' : '本周'}每日奶量 (ml)</span></div>
+            <span class="card-subtitle">日均 ${ps.avgMilk} ml</span>
+          </div>
+          <div class="chart-scroll">
+            <div class="chart-box ${isMonth ? 'month' : ''}">
+              ${ps.days.map((d) => `
+                <div class="bar-col ${isMonth ? 'month' : ''}" data-jump-date="${d.date}">
+                  <span class="bar-val">${d.summary.totalMilk > 0 ? d.summary.totalMilk : ''}</span>
+                  <div class="bar-track ${isMonth ? 'month' : ''}"><div class="bar-fill fill-peach" style="height:${d.milkPct}%"></div></div>
+                  <span class="bar-label">${isMonth ? d.dayNum : d.shortLabel}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap"><div class="card-icon" style="background:#F3F0FF">😴</div><span class="card-title">${isMonth ? '本月' : '本周'}每日睡眠 (小时)</span></div>
+            <span class="card-subtitle">日均 ${ps.avgSleepHours} 小时</span>
+          </div>
+          <div class="chart-scroll">
+            <div class="chart-box ${isMonth ? 'month' : ''}">
+              ${ps.days.map((d) => `
+                <div class="bar-col ${isMonth ? 'month' : ''}" data-jump-date="${d.date}">
+                  <span class="bar-val">${d.sleepHours > 0 ? d.sleepHours : ''}</span>
+                  <div class="bar-track ${isMonth ? 'month' : ''}"><div class="bar-fill fill-purple" style="height:${d.sleepPct}%"></div></div>
+                  <span class="bar-label">${isMonth ? d.dayNum : d.shortLabel}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap"><div class="card-icon" style="background:#E9FAF3">⚖️</div><span class="card-title">体重成长记录</span></div>
+            <button class="add-btn" id="statsAddWeightBtn">+ 记体重</button>
+          </div>
+          ${latestW ? `
+            <div class="status-grid" style="background:#F4FBF8;margin-bottom:10px">
+              <div class="status-item"><span class="status-label">最新体重</span><span class="status-val" style="color:#22916A">${latestW} kg</span></div>
+              <div class="status-divider"></div>
+              <div class="status-item"><span class="status-label">较出生增长</span><span class="status-val" style="color:#FF7452">${gainFromBirth || '--'}</span></div>
+              <div class="status-divider"></div>
+              <div class="status-item"><span class="status-label">累计测量</span><span class="status-val">${weightList.length} 次</span></div>
+            </div>
+          ` : ''}
+          ${!weightList.length ? '<div class="empty-tip">暂无体重记录</div>' : `
+            <div class="record-list">
+              ${weightList.map((w) => `
+                <div class="record-item">
+                  <div class="record-time wide"><div>${esc(w.date)}</div><div style="font-size:10px;color:#9B8E87;font-weight:400">${esc(w.ageText)}</div></div>
+                  <div class="record-main" data-edit-w="${w.id}">
+                    <div class="record-top"><span class="record-strong">${w.weight} kg</span>${w.deltaText ? `<span class="tag tag-mint">${w.deltaText}</span>` : ''}</div>
+                    ${w.note ? `<div class="record-note">${esc(w.note)}</div>` : ''}
+                  </div>
+                  <button class="record-del" data-del-w="${w.id}">×</button>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap"><div class="card-icon" style="background:#ECF6FF">📅</div><span class="card-title">${isMonth ? '本月' : '本周'}每日明细</span></div>
+            <button class="add-btn" id="toggleOnlyRecBtn">${state.onlyRecorded ? '仅看有记录' : '显示全部'}</button>
+          </div>
+          ${!displayDays.length ? '<div class="empty-tip">本周期暂无记录</div>' : `
+            <div class="record-list">
+              ${displayDays.map((d) => `
+                <div class="record-item" style="display:block;cursor:pointer;${!d.hasRecord ? 'opacity:0.65;border-style:dashed' : ''}" data-jump-date="${d.date}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                    <span style="font-weight:700;font-size:13.5px">${d.date} · ${d.weekday}</span>
+                    <span style="font-size:11.5px;color:#8C7D75">${d.hasRecord ? `${esc(d.weather)} · ${esc(d.mood)} · ${esc(d.temperature)}°C` : '点击补记 ›'}</span>
+                  </div>
+                  ${d.hasRecord ? `
+                    <div class="chip-list" style="gap:6px">
+                      <span class="tag tag-peach">奶 ${d.summary.totalMilk}ml</span>
+                      <span class="tag tag-blue">尿裤 小${d.summary.peeCount}/大${d.summary.poopCount}</span>
+                      <span class="tag tag-purple">睡 ${d.summary.totalSleepText}</span>
+                      ${d.summary.supplementCount ? `<span class="tag tag-mint">补剂 ${esc(d.summary.supplementText)}</span>` : ''}
+                      ${d.summary.exerciseCount ? `<span class="tag tag-amber">早教 ${d.summary.exerciseCount}项</span>` : ''}
+                      ${d.summary.careCount ? `<span class="tag tag-pink">护理 ${d.summary.careCount}项</span>` : ''}
+                    </div>
+                  ` : ''}
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap"><div class="card-icon" style="background:#E9FAF3">📦</div><span class="card-title">分享与家人数据合并</span></div>
+          </div>
+          <button class="btn-primary" id="genPosterBotBtn">🖼️ 生成${isMonth ? '本月' : '本周'}汇总分享图</button>
+          <button class="btn-secondary" id="copyReportBtn">复制${isMonth ? '本月' : '本周'}文字汇总</button>
+          <button class="btn-secondary" id="exportJsonBtn">复制全部数据备份（发给家人合并）</button>
+          <button class="btn-secondary" id="openMergeBtn">导入并智能合并家人数据</button>
+        </div>
+      </div>
+    `;
+
+    // Bind stats events
+    document.getElementById('statsProfileBtn').onclick = openProfileModal;
+    mainEl.querySelectorAll('[data-smode]').forEach((b) => {
+      b.onclick = () => { state.statsMode = b.dataset.smode; renderStats(); };
+    });
+    document.getElementById('prevPeriodBtn').onclick = () => {
+      if (state.statsMode === 'week') state.weekAnchor = D.shiftDate(state.weekAnchor, -7);
+      else state.monthAnchor = D.shiftMonth(state.monthAnchor, -1);
+      renderStats();
+    };
+    document.getElementById('nextPeriodBtn').onclick = () => {
+      if (state.statsMode === 'week') state.weekAnchor = D.shiftDate(state.weekAnchor, 7);
+      else state.monthAnchor = D.shiftMonth(state.monthAnchor, 1);
+      renderStats();
+    };
+    const backP = document.getElementById('backPeriodBtn');
+    if (backP) backP.onclick = () => {
+      const t = D.getTodayStr();
+      if (state.statsMode === 'week') state.weekAnchor = t;
+      else state.monthAnchor = D.getYearMonthStr(t);
+      renderStats();
+    };
+    const mPick = document.getElementById('monthPickerInput');
+    if (mPick) mPick.onchange = (e) => { if (e.target.value) { state.monthAnchor = e.target.value; renderStats(); } };
+
+    document.getElementById('toggleOnlyRecBtn').onclick = () => {
+      state.onlyRecorded = !state.onlyRecorded;
+      renderStats();
+    };
+    mainEl.querySelectorAll('[data-jump-date]').forEach((el) => {
+      el.onclick = () => {
+        state.currentDate = el.dataset.jumpDate;
+        state.tab = 'daily';
+        document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'daily'));
+        render();
+        mainEl.scrollTop = 0;
+      };
+    });
+
+    document.getElementById('statsAddWeightBtn').onclick = () => openRecordModal('weight', '');
+    mainEl.querySelectorAll('[data-edit-w]').forEach((el) => {
+      el.onclick = () => openRecordModal('weight', el.dataset.editW);
+    });
+    mainEl.querySelectorAll('[data-del-w]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!confirm('确定要删除这条体重记录吗？')) return;
+        S.saveWeights(S.getWeights().filter((x) => x.id !== btn.dataset.delW));
+        renderStats();
+        showToast('已删除');
+      };
+    });
+
+    const handleGenPoster = async () => {
+      showToast('正在生成高清分享图...');
+      const url = await P.generatePosterDataUrl({
+        mode: state.statsMode,
+        periodLabel: periodInfo.label,
+        profile,
+        daysSinceBirth,
+        ageDetail: D.formatAgeDetail(profile.birthDate, today),
+        periodStats: ps,
+        weightSummary: { latest: latestW, gainFromBirth }
+      });
+      state.lastPosterUrl = url;
+      posterTitle.textContent = `${isMonth ? '本月' : '本周'}汇总分享图`;
+      posterImg.src = url;
+      posterOverlay.classList.remove('hidden');
+    };
+    document.getElementById('genPosterTopBtn').onclick = handleGenPoster;
+    document.getElementById('genPosterBotBtn').onclick = handleGenPoster;
+
+    document.getElementById('copyReportBtn').onclick = () => {
+      const lines = [
+        `【开心成长记录 · ${profile.name || '开心'}${isMonth ? '月报' : '周报'}】`,
+        `统计周期：${periodInfo.label}（已记 ${ps.recordedDays}/${ps.totalDays} 天）`,
+        `🍼 喝奶：总计 ${ps.totalMilk}ml（${ps.totalFeedingCount}次），日均 ${ps.avgMilk}ml`,
+        `😴 睡眠：总计 ${ps.totalSleepText}，日均 ${ps.avgSleepHours}小时`,
+        `🧷 纸尿裤：小便 ${ps.totalPee}次 / 大便 ${ps.totalPoop}次`,
+        `💊 补剂：${ps.totalSupplements}次 | 🤸 早教：${ps.totalExercises}次 | 🛁 护理：${ps.totalCares}次`,
+        latestW ? `⚖️ 最新体重：${latestW}kg${gainFromBirth ? '（较出生 ' + gainFromBirth + '）' : ''}` : ''
+      ].filter(Boolean);
+      copyText(lines.join('\n'), '文字汇总已复制');
+    };
+
+    document.getElementById('exportJsonBtn').onclick = () => {
+      copyText(JSON.stringify(S.exportAllData()), '数据备份已复制');
+    };
+
+    document.getElementById('openMergeBtn').onclick = openMergeModal;
+  }
+
+  /* 分享图保存与系统原生分享（OPPO Android 原生分享面板） */
+  function dataUrlToBlob(dataUrl) {
+    const arr = dataUrl.split(',');
+    const mime = arr[0].match(/:(.*?);/)[1];
+    const bstr = atob(arr[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) u8arr[n] = bstr.charCodeAt(n);
+    return new Blob([u8arr], { type: mime });
+  }
+
+  document.getElementById('downloadPosterBtn').onclick = () => {
+    if (!state.lastPosterUrl) return;
+    const a = document.createElement('a');
+    a.href = state.lastPosterUrl;
+    a.download = `开心成长记录_${state.statsMode === 'week' ? '周报' : '月报'}_${D.getTodayStr()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showToast('图片已保存');
+  };
+
+  document.getElementById('sharePosterBtn').onclick = async () => {
+    if (!state.lastPosterUrl) return;
+    try {
+      const blob = dataUrlToBlob(state.lastPosterUrl);
+      const file = new File([blob], `kaixin_report_${D.getTodayStr()}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: '开心成长记录汇总',
+          text: '分享宝宝的成长汇总图',
+          files: [file]
+        });
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+    document.getElementById('downloadPosterBtn').click();
+    showToast('已下载图片，可在相册发送给微信好友');
+  };
+
+  function copyText(text, okMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast(okMsg)).catch(() => fallbackCopy(text, okMsg));
+    } else {
+      fallbackCopy(text, okMsg);
+    }
+  }
+
+  function fallbackCopy(text, okMsg) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    showToast(okMsg);
+  }
+
+  /* ==================== 弹窗：宝宝档案与头像 ==================== */
+  function openProfileModal() {
+    const p = Object.assign({}, S.getProfile());
+    let role = S.getMemberRole();
+
+    function draw() {
+      openSheet(`
+        <div class="modal-header">
+          <span class="modal-title">宝宝档案与头像</span>
+          <button class="icon-close-btn" id="closeSheetBtn">×</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px">
+          ${avatarHtml(p)}
+          <div style="flex:1">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="add-btn" id="pickAvatarBtn">📷 相册/拍照换头像</button>
+              ${(p.avatarUrl || p.avatarEmoji) ? '<button class="add-btn" style="background:#F6F1EE;color:#7D6E66" id="resetAvatarBtn">恢复默认</button>' : ''}
+            </div>
+            <div class="chip-list" style="margin-top:8px;gap:6px">
+              ${S.AVATAR_EMOJIS.map((em) => `<span class="chip ${!p.avatarUrl && p.avatarEmoji === em ? 'active' : ''}" style="padding:0 9px;height:28px;font-size:15px" data-em="${em}">${em}</span>`).join('')}
+            </div>
+          </div>
+        </div>
+        <div class="form-group"><label class="form-label">宝宝小名</label><input id="pfName" class="form-input" value="${esc(p.name)}" /></div>
+        <div class="form-group">
+          <label class="form-label">宝宝性别</label>
+          <div class="chip-list">
+            <span class="chip ${p.gender === '男宝宝' ? 'active' : ''}" data-gender="男宝宝">👶 男宝宝</span>
+            <span class="chip ${p.gender === '女宝宝' ? 'active' : ''}" data-gender="女宝宝">👧 女宝宝</span>
+          </div>
+        </div>
+        <div class="form-group"><label class="form-label">出生日期</label><input id="pfBirth" type="date" class="form-input" value="${esc(p.birthDate)}" /></div>
+        <div class="form-row-2">
+          <div class="form-group flex-1"><label class="form-label">出生体重 (kg)</label><input id="pfBW" type="number" step="0.01" class="form-input" value="${esc(p.birthWeight)}" /></div>
+          <div class="form-group flex-1"><label class="form-label">出生身长 (cm)</label><input id="pfBH" type="number" step="0.1" class="form-input" value="${esc(p.birthHeight)}" /></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">当前记录人身份</label>
+          <div class="chip-list">
+            ${S.ROLE_PRESETS.map((r) => `<span class="chip ${role === r ? 'active' : ''}" data-role="${r}">${r}</span>`).join('')}
+          </div>
+        </div>
+        <button class="btn-primary" id="saveProfileBtn">保存宝宝档案</button>
+        <button class="btn-secondary" style="color:#D95B3B;background:#FFF2ED" id="resetFreshBtn">清空演示数据，新建我的宝宝</button>
+      `);
+
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      document.getElementById('pickAvatarBtn').onclick = () => { avatarInput.value = ''; avatarInput.click(); };
+      const resetAv = document.getElementById('resetAvatarBtn');
+      if (resetAv) resetAv.onclick = () => { p.avatarUrl = ''; p.avatarEmoji = ''; draw(); };
+      modalSheet.querySelectorAll('[data-em]').forEach((el) => {
+        el.onclick = () => { p.avatarUrl = ''; p.avatarEmoji = el.dataset.em; draw(); };
+      });
+      modalSheet.querySelectorAll('[data-gender]').forEach((el) => {
+        el.onclick = () => { p.gender = el.dataset.gender; draw(); };
+      });
+      modalSheet.querySelectorAll('[data-role]').forEach((el) => {
+        el.onclick = () => { role = el.dataset.role; draw(); };
+      });
+      document.getElementById('saveProfileBtn').onclick = () => {
+        p.name = (document.getElementById('pfName').value || '').trim() || '开心';
+        p.birthDate = document.getElementById('pfBirth').value || D.getTodayStr();
+        p.birthWeight = (document.getElementById('pfBW').value || '').trim();
+        p.birthHeight = (document.getElementById('pfBH').value || '').trim();
+        S.saveProfile(p);
+        S.setMemberRole(role);
+        closeSheet();
+        render();
+        showToast('宝宝档案已保存');
+      };
+      document.getElementById('resetFreshBtn').onclick = () => {
+        if (!confirm('将清空所有演示/历史数据，重新记录你的宝宝，确定吗？')) return;
+        S.resetToFreshBaby();
+        closeSheet();
+        render();
+        showToast('已重置为空白记录');
+      };
+    }
+
+    avatarInput.onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const size = 256;
+          const c = document.createElement('canvas');
+          c.width = size;
+          c.height = size;
+          const ctx = c.getContext('2d');
+          const scale = Math.max(size / img.width, size / img.height);
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+          p.avatarUrl = c.toDataURL('image/jpeg', 0.85);
+          p.avatarEmoji = '';
+          draw();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    draw();
+  }
+
+  /* ==================== 弹窗：当日天气/精神状态/体温 ==================== */
+  function openStatusModal() {
+    const rec = S.getDailyRecord(state.currentDate);
+    let weather = rec.weather || '晴';
+    let mood = rec.mood || '开心活跃';
+    let temp = rec.temperature || '36.6';
+
+    function draw() {
+      openSheet(`
+        <div class="modal-header"><span class="modal-title">编辑当日状态 (${state.currentDate})</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+        <div class="form-group">
+          <label class="form-label">当日天气</label>
+          <div class="chip-list">${S.WEATHER_OPTIONS.map((w) => `<span class="chip ${weather === w.label ? 'active' : ''}" data-w="${w.label}">${w.icon} ${w.label}</span>`).join('')}</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">精神状态</label>
+          <div class="chip-list">${S.MOOD_OPTIONS.map((m) => `<span class="chip ${mood === m.label ? 'active' : ''}" data-m="${m.label}">${m.icon} ${m.label}</span>`).join('')}</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">体温 (°C)</label>
+          <div class="temp-row">
+            <button class="temp-step" id="tempMinus">-0.1</button>
+            <input id="tempInput" type="number" step="0.1" class="form-input" style="text-align:center;font-weight:700" value="${esc(temp)}" />
+            <button class="temp-step" id="tempPlus">+0.1</button>
+          </div>
+        </div>
+        <button class="btn-primary" id="saveStatusBtn">保存当日状态</button>
+      `);
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      modalSheet.querySelectorAll('[data-w]').forEach((el) => { el.onclick = () => { weather = el.dataset.w; draw(); }; });
+      modalSheet.querySelectorAll('[data-m]').forEach((el) => { el.onclick = () => { mood = el.dataset.m; draw(); }; });
+      const step = (d) => {
+        const cur = parseFloat(document.getElementById('tempInput').value) || 36.6;
+        temp = Math.min(42, Math.max(34, +(cur + d).toFixed(1))).toFixed(1);
+        document.getElementById('tempInput').value = temp;
+      };
+      document.getElementById('tempMinus').onclick = () => step(-0.1);
+      document.getElementById('tempPlus').onclick = () => step(0.1);
+      document.getElementById('saveStatusBtn').onclick = () => {
+        rec.weather = weather;
+        rec.mood = mood;
+        rec.temperature = (document.getElementById('tempInput').value || '36.6').trim();
+        S.saveDailyRecord(state.currentDate, rec);
+        closeSheet();
+        renderDaily();
+        showToast('已更新当日状态');
+      };
+    }
+    draw();
+  }
+
+  /* ==================== 弹窗：各项日常/体重记录 ==================== */
+  function openRecordModal(type, editId) {
+    const rec = S.getDailyRecord(state.currentDate);
+    const nowTime = D.getNowTimeStr();
+    const fieldMap = { feeding: 'feedings', diaper: 'diapers', supplement: 'supplements', sleep: 'sleeps', exercise: 'exercises', care: 'cares' };
+    let target = null;
+    if (editId) {
+      target = type === 'weight'
+        ? S.getWeights().find((w) => w.id === editId)
+        : (rec[fieldMap[type]] || []).find((x) => x.id === editId);
+    }
+
+    if (type === 'weight') {
+      const latest = S.getLatestWeight(state.currentDate);
+      const dateVal = target ? target.date : state.currentDate;
+      const wVal = target ? target.weight : (latest ? latest.weight : '');
+      const noteVal = target ? target.note : '';
+      openSheet(`
+        <div class="modal-header"><span class="modal-title">${editId ? '编辑体重记录' : '新增体重记录'}</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+        <div class="form-group"><label class="form-label">测量日期</label><input id="fDate" type="date" class="form-input" value="${esc(dateVal)}" /></div>
+        <div class="form-group"><label class="form-label">体重 (kg)</label><input id="fWeight" type="number" step="0.01" class="form-input" value="${esc(wVal)}" placeholder="例如 6.25" /></div>
+        <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(noteVal)}" placeholder="例如：晨起空腹称重" /></div>
+        <button class="btn-primary" id="saveBtn">保存体重记录</button>
+      `);
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      document.getElementById('saveBtn').onclick = () => {
+        const w = parseFloat(document.getElementById('fWeight').value);
+        if (isNaN(w) || w <= 0 || w > 50) return showToast('请输入有效体重');
+        const list = S.getWeights().slice();
+        const item = { id: editId || S.genId('weight'), date: document.getElementById('fDate').value || state.currentDate, weight: +w.toFixed(2), note: document.getElementById('fNote').value.trim(), recordedBy: S.getMemberRole() };
+        const idx = list.findIndex((x) => x.id === editId);
+        if (idx >= 0) list[idx] = item; else list.push(item);
+        S.saveWeights(list);
+        closeSheet();
+        render();
+        showToast('已保存体重');
+      };
+      return;
+    }
+
+    let selChip = '';
+    if (type === 'feeding') selChip = target ? target.type : '配方奶';
+    if (type === 'diaper') selChip = target ? target.type : 'pee';
+    if (type === 'supplement') selChip = target ? target.category : S.getSupplementOptions()[0];
+    if (type === 'sleep') selChip = target ? (target.type || '小睡') : '小睡';
+    if (type === 'exercise') selChip = target ? target.category : S.EXERCISE_PRESETS[0];
+    if (type === 'care') selChip = target ? target.category : S.CARE_PRESETS[0];
+
+    const titles = { feeding: '喝奶记录', diaper: '纸尿裤记录', supplement: '每日补剂', sleep: '睡眠时间', exercise: '早教与锻炼', care: '当日护理' };
+
+    function draw() {
+      let body = '';
+      if (type === 'feeding') {
+        body = `
+          <div class="form-group"><label class="form-label">喝奶时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+          <div class="form-group">
+            <label class="form-label">喝奶量 (ml)</label>
+            <input id="fAmount" type="number" class="form-input" value="${esc(target ? target.amount : 120)}" />
+            <div class="chip-list" style="margin-top:8px">${[60, 90, 120, 150, 180, 210].map((v) => `<span class="chip" data-qamt="${v}">${v}ml</span>`).join('')}</div>
+          </div>
+          <div class="form-group"><label class="form-label">喂养方式</label><div class="chip-list">${S.FEEDING_TYPES.map((t) => `<span class="chip ${selChip === t ? 'active' : ''}" data-chip="${t}">${t}</span>`).join('')}</div></div>
+          <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" placeholder="如：拍嗝顺利" /></div>
+        `;
+      } else if (type === 'diaper') {
+        body = `
+          <div class="form-group"><label class="form-label">更换时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+          <div class="form-group"><label class="form-label">排泄类型</label><div class="chip-list">${S.DIAPER_TYPES.map((d) => `<span class="chip ${selChip === d.value ? 'active' : ''}" data-chip="${d.value}">${d.icon} ${d.label}</span>`).join('')}</div></div>
+          <div class="form-group"><label class="form-label">性状/备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" placeholder="如：金黄色软便" /></div>
+        `;
+      } else if (type === 'supplement') {
+        body = `
+          <div class="form-group">
+            <label class="form-label">补剂类别</label>
+            <div class="chip-list">${S.getSupplementOptions().map((c) => `<span class="chip ${selChip === c ? 'active' : ''}" data-chip="${c}">${c}</span>`).join('')}</div>
+            <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义补剂类别" />
+          </div>
+          <div class="form-row-2">
+            <div class="form-group flex-1"><label class="form-label">服用时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+            <div class="form-group flex-1"><label class="form-label">剂量</label><input id="fDose" class="form-input" value="${esc(target ? target.dose : '1粒')}" /></div>
+          </div>
+          <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
+        `;
+      } else if (type === 'sleep') {
+        const [h, m] = nowTime.split(':').map(Number);
+        const defEnd = `${String((h + 1) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        body = `
+          <div class="form-row-2">
+            <div class="form-group flex-1"><label class="form-label">入睡时间</label><input id="fStart" type="time" class="form-input" value="${esc(target ? target.startTime : nowTime)}" /></div>
+            <div class="form-group flex-1"><label class="form-label">醒来时间</label><input id="fEnd" type="time" class="form-input" value="${esc(target ? target.endTime : defEnd)}" /></div>
+          </div>
+          <div class="form-group"><label class="form-label">睡眠类型</label><div class="chip-list">${['小睡', '午睡', '夜睡'].map((s) => `<span class="chip ${selChip === s ? 'active' : ''}" data-chip="${s}">${s}</span>`).join('')}</div></div>
+          <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
+        `;
+      } else if (type === 'exercise') {
+        body = `
+          <div class="form-group">
+            <label class="form-label">早教/锻炼项目</label>
+            <div class="chip-list">${S.EXERCISE_PRESETS.map((c) => `<span class="chip ${selChip === c ? 'active' : ''}" data-chip="${c}">${c}</span>`).join('')}</div>
+            <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义项目" />
+          </div>
+          <div class="form-row-2">
+            <div class="form-group flex-1"><label class="form-label">时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+            <div class="form-group flex-1"><label class="form-label">时长 (分钟)</label><input id="fDur" type="number" class="form-input" value="${esc(target ? target.duration : 15)}" /></div>
+          </div>
+          <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
+        `;
+      } else if (type === 'care') {
+        body = `
+          <div class="form-group">
+            <label class="form-label">护理项目</label>
+            <div class="chip-list">${S.CARE_PRESETS.map((c) => `<span class="chip ${selChip === c ? 'active' : ''}" data-chip="${c}">${c}</span>`).join('')}</div>
+            <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义护理项" />
+          </div>
+          <div class="form-group"><label class="form-label">护理时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+          <div class="form-group"><label class="form-label">详细说明（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
+        `;
+      }
+
+      openSheet(`
+        <div class="modal-header"><span class="modal-title">${editId ? '编辑' : '新增'}${titles[type]}</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+        ${body}
+        <button class="btn-primary" id="saveBtn">保存记录</button>
+      `);
+
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      modalSheet.querySelectorAll('[data-chip]').forEach((el) => {
+        el.onclick = () => {
+          selChip = el.dataset.chip;
+          modalSheet.querySelectorAll('[data-chip]').forEach((x) => x.classList.toggle('active', x === el));
+        };
+      });
+      modalSheet.querySelectorAll('[data-qamt]').forEach((el) => {
+        el.onclick = () => { document.getElementById('fAmount').value = el.dataset.qamt; };
+      });
+      document.getElementById('saveBtn').onclick = () => {
+        const field = fieldMap[type];
+        let item = null;
+        const note = (document.getElementById('fNote')?.value || '').trim();
+        const role = S.getMemberRole();
+
+        if (type === 'feeding') {
+          const amt = parseInt(document.getElementById('fAmount').value, 10);
+          if (!amt || amt <= 0) return showToast('请输入有效奶量');
+          item = { id: editId || S.genId('feed'), time: document.getElementById('fTime').value || nowTime, amount: amt, type: selChip, note, recordedBy: role };
+        } else if (type === 'diaper') {
+          item = { id: editId || S.genId('diaper'), time: document.getElementById('fTime').value || nowTime, type: selChip, note, recordedBy: role };
+        } else if (type === 'supplement') {
+          const custom = document.getElementById('fCustom').value.trim();
+          const cat = custom || selChip;
+          if (!cat) return showToast('请选择补剂类别');
+          if (custom) S.addCustomSupplement(custom);
+          item = { id: editId || S.genId('supp'), category: cat, time: document.getElementById('fTime').value || nowTime, dose: document.getElementById('fDose').value.trim(), note, recordedBy: role };
+        } else if (type === 'sleep') {
+          const st = document.getElementById('fStart').value;
+          const et = document.getElementById('fEnd').value;
+          const mins = D.calcSleepMinutes(st, et);
+          if (mins <= 0) return showToast('睡眠时长需大于0分钟');
+          item = { id: editId || S.genId('sleep'), startTime: st, endTime: et, duration: mins, type: selChip, note, recordedBy: role };
+        } else if (type === 'exercise') {
+          const cat = document.getElementById('fCustom').value.trim() || selChip;
+          item = { id: editId || S.genId('ex'), category: cat, time: document.getElementById('fTime').value || nowTime, duration: parseInt(document.getElementById('fDur').value, 10) || 0, note, recordedBy: role };
+        } else if (type === 'care') {
+          const cat = document.getElementById('fCustom').value.trim() || selChip;
+          item = { id: editId || S.genId('care'), category: cat, time: document.getElementById('fTime').value || nowTime, note, recordedBy: role };
+        }
+
+        const list = (rec[field] || []).slice();
+        const idx = list.findIndex((x) => x.id === editId);
+        if (idx >= 0) list[idx] = item; else list.push(item);
+        list.sort((a, b) => (a.time || a.startTime || '').localeCompare(b.time || b.startTime || ''));
+        rec[field] = list;
+        S.saveDailyRecord(state.currentDate, rec);
+        closeSheet();
+        renderDaily();
+        showToast('已保存');
+      };
+    }
+
+    draw();
+  }
+
+  /* ==================== 弹窗：疫苗记录 ==================== */
+  function openVaccineModal(target) {
+    let dose = (target && target.dose) || '第1剂';
+    const editId = target && target.id ? target.id : '';
+    openSheet(`
+      <div class="modal-header"><span class="modal-title">${editId ? '编辑疫苗记录' : '新增疫苗记录'}</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+      <div class="form-group"><label class="form-label">疫苗名称</label><input id="vName" class="form-input" value="${esc(target ? target.name : '')}" placeholder="如：乙肝疫苗、百白破" /></div>
+      <div class="form-group"><label class="form-label">剂次</label><div class="chip-list">${['第1剂', '第2剂', '第3剂', '第4剂', '加强针'].map((d) => `<span class="chip ${dose === d ? 'active' : ''}" data-dose="${d}">${d}</span>`).join('')}</div></div>
+      <div class="form-row-2">
+        <div class="form-group flex-1"><label class="form-label">接种日期</label><input id="vDate" type="date" class="form-input" value="${esc(target && target.date ? target.date : D.getTodayStr())}" /></div>
+        <div class="form-group flex-1"><label class="form-label">下次提醒</label><input id="vNext" type="date" class="form-input" value="${esc(target ? target.nextDate || '' : '')}" /></div>
+      </div>
+      <div class="form-group"><label class="form-label">接种机构/部位</label><input id="vLoc" class="form-input" value="${esc(target ? target.location || '' : '')}" /></div>
+      <div class="form-group"><label class="form-label">反应备注</label><input id="vReact" class="form-input" value="${esc(target ? target.reaction || '' : '无异常')}" /></div>
+      <button class="btn-primary" id="saveVacBtn">保存疫苗记录</button>
+    `);
+    document.getElementById('closeSheetBtn').onclick = closeSheet;
+    modalSheet.querySelectorAll('[data-dose]').forEach((el) => {
+      el.onclick = () => {
+        dose = el.dataset.dose;
+        modalSheet.querySelectorAll('[data-dose]').forEach((x) => x.classList.toggle('active', x === el));
+      };
+    });
+    document.getElementById('saveVacBtn').onclick = () => {
+      const name = document.getElementById('vName').value.trim();
+      if (!name) return showToast('请输入疫苗名称');
+      const list = S.getVaccines().slice();
+      const item = {
+        id: editId || S.genId('vac'),
+        name,
+        dose,
+        date: document.getElementById('vDate').value || D.getTodayStr(),
+        nextDate: document.getElementById('vNext').value || '',
+        location: document.getElementById('vLoc').value.trim(),
+        reaction: document.getElementById('vReact').value.trim()
+      };
+      const idx = list.findIndex((x) => x.id === editId);
+      if (idx >= 0) list[idx] = item; else list.push(item);
+      S.saveVaccines(list);
+      closeSheet();
+      renderVaccine();
+      showToast('已保存疫苗记录');
+    };
+  }
+
+  /* ==================== 弹窗：导入合并家人数据 ==================== */
+  function openMergeModal() {
+    openSheet(`
+      <div class="modal-header"><span class="modal-title">导入并合并家人数据</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+      <div class="form-group">
+        <label class="form-label">粘贴家人复制的 JSON 数据</label>
+        <textarea id="mergeInput" class="form-textarea" placeholder="粘贴完整 JSON 后点击合并，不会覆盖你原有的记录"></textarea>
+      </div>
+      <button class="btn-primary" id="doMergeBtn">智能合并</button>
+    `);
+    document.getElementById('closeSheetBtn').onclick = closeSheet;
+    document.getElementById('doMergeBtn').onclick = () => {
+      try {
+        const parsed = JSON.parse(document.getElementById('mergeInput').value.trim());
+        const res = S.mergeBundle(parsed);
+        closeSheet();
+        render();
+        showToast(`合并成功，新增 ${res.addedCount} 条记录`);
+      } catch (e) {
+        showToast('数据格式不正确，请粘贴完整 JSON');
+      }
+    };
+  }
+
+  render();
+})();
