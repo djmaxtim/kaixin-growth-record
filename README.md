@@ -31,10 +31,16 @@
 
 ## 获取与打包 Android APK
 
-### 方式一：GitHub Actions 云端自动打包（推荐，免装 Android Studio）
-1. 将代码推送到 `main` 分支，或在仓库顶部点击 **Actions → Build Android APK (开心成长记录) → Run workflow**。
-2. 等待约 3 分钟构建完成，在页面最底部 **Artifacts** 下载 `kaixin-growth-record-apk`。
-3. 解压得到 `app-debug.apk`，发送至 Android 手机点击安装即可。
+### 方式一：GitHub Actions 云端自动打包（推荐，支持免卸载覆盖升级）
+1. **一次性配置固定签名（只需做一次，以后永久免卸载直接覆盖升级）**：
+   - 在 GitHub 仓库进入 **Actions → Generate Signing Keystore (仅需运行一次) → Run workflow**（设置一个 6 位以上密码，如 `kaixin2026`）；
+   - 等待约 15 秒后在底部 **Artifacts** 下载 `kaixin-signing-keystore` 并解压，打开 `keystore-base64.txt` 复制全部内容；
+   - 进入仓库 **Settings → Secrets and variables → Actions → New repository secret**，添加 2 个 Secret：
+     - `ANDROID_KEYSTORE_BASE64` = `keystore-base64.txt` 的全部内容
+     - `ANDROID_KEYSTORE_PASSWORD` = 你刚才设置的证书密码
+2. **日常发版与直接覆盖升级**：
+   - 每次将代码推送到 `main` 分支（或手动点 **Build Android APK → Run workflow**），会自动递增 `versionCode` 与 `versionName`，打出固定签名的正式版 APK 并自动发布到仓库的 **Releases** 页面；
+   - 手机直接打开仓库 **Releases** 页面点击 `.apk` 下载，**无需解压、无需卸载旧版**，直接覆盖安装即可保留全部本地数据与家庭共享码。
 
 ### 方式二：本机打包
 需提前安装 **Node.js 20+**、**JDK 17** 与 **Android SDK**：

@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -38,14 +41,93 @@ jobs:
             cp www/assets/icon-512.png "android/app/src/main/res/$dir/ic_launcher_round.png"
           done
 
-      - name: Build Debug APK
+      - name: Configure auto version & fixed release signing
+        id: sign_cfg
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          VERSION_CODE=$((100 + RUN_NUM))
+          VERSION_NAME="1.0.${RUN_NUM}"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
+          HAS_KEYSTORE="false"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/kaixin-release.keystore
+            HAS_KEYSTORE="true"
+          fi
+          echo "signed=${HAS_KEYSTORE}" >> "$GITHUB_OUTPUT"
+
+          python3 - << 'PY'
+          import os, re
+
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          v_code = str(100 + int(os.environ["RUN_NUM"]))
+          v_name = "1.0." + os.environ["RUN_NUM"]
+
+          content = re.sub(r'versionCode\s+\d+', f'versionCode {v_code}', content, count=1)
+          content = re.sub(r'versionName\s+"[^"]+"', f'versionName "{v_name}"', content, count=1)
+
+          if os.environ.get("KEYSTORE_B64") and os.environ.get("KEYSTORE_PASS"):
+              signing_block = """    signingConfigs {
+                  release {
+                      storeFile file("kaixin-release.keystore")
+                      storePassword System.getenv("KEYSTORE_PASS")
+                      keyAlias "kaixin"
+                      keyPassword System.getenv("KEYSTORE_PASS")
+                  }
+              }
+              buildTypes {"""
+              content = content.replace("    buildTypes {", signing_block, 1)
+              content = re.sub(
+                  r'(release\s*\{)',
+                  r'\1\n            signingConfig signingConfigs.release',
+                  content,
+                  count=1
+              )
+
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(content)
+          print(f"Patched build.gradle: versionCode={v_code}, versionName={v_name}")
+          PY
+
+      - name: Build APK
         working-directory: android
+        env:
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          if [ "${{ steps.sign_cfg.outputs.signed }}" = "true" ]; then
+            ./gradlew assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "../kaixin-growth-record-v${{ steps.sign_cfg.outputs.version_name }}.apk"
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "../kaixin-growth-record-v${{ steps.sign_cfg.outputs.version_name }}-debug.apk"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kaixin-growth-record-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: kaixin-growth-record-v${{ steps.sign_cfg.outputs.version_name }}
+          path: kaixin-growth-record-*.apk
+
+      - name: Publish GitHub Release (direct APK download)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.sign_cfg.outputs.version_name }}"
+          APK_FILE=$(ls kaixin-growth-record-*.apk | head -n 1)
+          if [ "${{ steps.sign_cfg.outputs.signed }}" = "true" ]; then
+            NOTES="正式固定签名版本 ${TAG}（versionCode: ${{ steps.sign_cfg.outputs.version_code }}），支持在 OPPO / 小米等安卓手机上直接覆盖升级，无需卸载、保留本地数据与家庭共享码。"
+          else
+            NOTES="调试版本 ${TAG}（尚未配置固定签名 Secret，如需免卸载覆盖升级请先运行一次 Generate Signing Keystore 工作流）。"
+          fi
+          gh release create "$TAG" "$APK_FILE" \
+            --title "开心成长记录 ${TAG}" \
+            --notes "$NOTES" \
+            --latest || true
