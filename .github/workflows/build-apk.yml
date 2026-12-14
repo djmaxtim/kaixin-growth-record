@@ -4,6 +4,11 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: '可选：自定义本次更新说明（留空则自动读取本次 Git 提交记录）'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -14,6 +19,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -131,15 +138,39 @@ jobs:
       - name: Publish GitHub Release (direct APK download)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CUSTOM_NOTES: ${{ github.event.inputs.release_notes }}
         run: |
           TAG="v${{ steps.sign_cfg.outputs.version_name }}"
           APK_FILE=$(ls kaixin-growth-record-*.apk | head -n 1)
-          if [ "${{ steps.sign_cfg.outputs.signed }}" = "true" ]; then
-            NOTES="正式固定签名版本 ${TAG}（versionCode: ${{ steps.sign_cfg.outputs.version_code }}），支持在 OPPO / 小米等安卓手机上直接覆盖升级，无需卸载、保留本地数据与家庭共享码。"
+
+          if [ -n "$CUSTOM_NOTES" ]; then
+            CHANGELOG="$CUSTOM_NOTES"
           else
-            NOTES="调试版本 ${TAG}（尚未配置固定签名 Secret，如需免卸载覆盖升级请先运行一次 Generate Signing Keystore 工作流）。"
+            git fetch --tags --force || true
+            PREV_TAG=$(git tag --sort=-creatordate | head -n 1)
+            if [ -n "$PREV_TAG" ]; then
+              CHANGELOG=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (\`%h\`)" || true)
+            fi
+            if [ -z "$CHANGELOG" ]; then
+              CHANGELOG=$(git log -n 5 --no-merges --pretty=format:"- %s (\`%h\`)" || true)
+            fi
           fi
+
+          {
+            echo "### 本次更新内容"
+            echo ""
+            echo "$CHANGELOG"
+            echo ""
+            echo "### 版本与安装信息"
+            echo "- 版本号：\`${TAG}\`（versionCode: \`${{ steps.sign_cfg.outputs.version_code }}\`）"
+            if [ "${{ steps.sign_cfg.outputs.signed }}" = "true" ]; then
+              echo "- 签名类型：正式固定签名（OPPO / 小米等安卓手机可直接覆盖升级，保留全部本地数据与家庭共享码）"
+            else
+              echo "- 签名类型：调试签名（未配置固定签名 Secret）"
+            fi
+          } > release_notes.md
+
           gh release create "$TAG" "$APK_FILE" \
             --title "开心成长记录 ${TAG}" \
-            --notes "$NOTES" \
+            --notes-file release_notes.md \
             --latest || true
