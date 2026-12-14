@@ -245,6 +245,33 @@ input, textarea, select {
   font-weight: 600;
 }
 
+.date-lunar-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.date-lunar {
+  font-size: 11px;
+  color: #8C7D75;
+}
+
+.solar-term-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #E9FAF3;
+  color: #22916A;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .date-native-input {
   position: absolute;
   inset: 0;

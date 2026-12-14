@@ -19,9 +19,11 @@
     { label: '晴', icon: '☀️' },
     { label: '多云', icon: '⛅' },
     { label: '阴', icon: '☁️' },
-    { label: '小雨', icon: '🌧️' },
+    { label: '下雨', icon: '🌧️' },
     { label: '微风', icon: '🍃' },
-    { label: '下雪', icon: '❄️' }
+    { label: '下雪', icon: '❄️' },
+    { label: '冰雹', icon: '🧊' },
+    { label: '台风', icon: '🌀' }
   ];
 
   const MOOD_OPTIONS = [

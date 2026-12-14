@@ -1,5 +1,6 @@
 (function () {
   const D = window.KaixinDate;
+  const L = window.KaixinLunar;
   const S = window.KaixinStorage;
   const P = window.KaixinPoster;
   const Sync = window.KaixinSync;
@@ -158,7 +159,9 @@
     const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, state.currentDate);
     const ageDetail = D.formatAgeDetail(profile.birthDate, state.currentDate);
     const isToday = state.currentDate === D.getTodayStr();
-    const weatherObj = S.WEATHER_OPTIONS.find((w) => w.label === record.weather) || S.WEATHER_OPTIONS[0];
+    const lunarInfo = L ? L.getLunarInfo(state.currentDate) : { lunarText: '', solarTerm: '' };
+    const weatherObj = S.WEATHER_OPTIONS.find((w) => w.label === record.weather)
+      || (record.weather === '小雨' ? { label: '小雨', icon: '🌧️' } : S.WEATHER_OPTIONS[0]);
     const moodObj = S.MOOD_OPTIONS.find((m) => m.label === record.mood) || S.MOOD_OPTIONS[0];
     const tVal = parseFloat(record.temperature);
     const tempCls = !isNaN(tVal) && tVal >= 38 ? 'temp-high' : !isNaN(tVal) && tVal >= 37.3 ? 'temp-warn' : 'temp-normal';
@@ -208,6 +211,12 @@
           <div class="date-center">
             <span class="date-text">${state.currentDate}</span>
             <span class="date-sub">${D.getWeekdayLabel(state.currentDate)}</span>
+            ${lunarInfo.lunarText ? `
+              <div class="date-lunar-row">
+                <span class="date-lunar">${esc(lunarInfo.lunarText)}</span>
+                ${lunarInfo.solarTerm ? `<span class="solar-term-badge">🌿 ${esc(lunarInfo.solarTerm)}</span>` : ''}
+              </div>
+            ` : ''}
             <input type="date" class="date-native-input" id="dailyDateInput" value="${state.currentDate}" />
           </div>
           <div class="date-right-group">
@@ -721,10 +730,12 @@
           </div>
           ${!displayDays.length ? '<div class="empty-tip">本周期暂无记录</div>' : `
             <div class="record-list">
-              ${displayDays.map((d) => `
+              ${displayDays.map((d) => {
+                const li = L ? L.getLunarInfo(d.date) : { lunarText: '', solarTerm: '' };
+                return `
                 <div class="record-item" style="display:block;cursor:pointer;${!d.hasRecord ? 'opacity:0.65;border-style:dashed' : ''}" data-jump-date="${d.date}">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-                    <span style="font-weight:700;font-size:13.5px">${d.date} · ${d.weekday}</span>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap">
+                    <span style="font-weight:700;font-size:13.5px">${d.date} · ${d.weekday}${li.lunarText ? ` <span style="font-weight:500;font-size:11.5px;color:#9B8E87">${esc(li.lunarText)}</span>` : ''}${li.solarTerm ? ` <span class="solar-term-badge">🌿 ${esc(li.solarTerm)}</span>` : ''}</span>
                     <span style="font-size:11.5px;color:#8C7D75">${d.hasRecord ? `${esc(d.weather)} · ${esc(d.mood)} · ${esc(d.temperature)}°C` : '点击补记 ›'}</span>
                   </div>
                   ${d.hasRecord ? `
@@ -738,7 +749,8 @@
                     </div>
                   ` : ''}
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           `}
         </div>
