@@ -55,7 +55,7 @@ jobs:
 
           HAS_KEYSTORE="false"
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > android/app/kaixin-release.keystore
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > android/app/kaixin-release.keystore
             HAS_KEYSTORE="true"
           fi
           echo "signed=${HAS_KEYSTORE}" >> "$GITHUB_OUTPUT"
@@ -74,22 +74,24 @@ jobs:
           content = re.sub(r'versionName\s+"[^"]+"', f'versionName "{v_name}"', content, count=1)
 
           if os.environ.get("KEYSTORE_B64") and os.environ.get("KEYSTORE_PASS"):
-              signing_block = """    signingConfigs {
-                  release {
-                      storeFile file("kaixin-release.keystore")
-                      storePassword System.getenv("KEYSTORE_PASS")
-                      keyAlias "kaixin"
-                      keyPassword System.getenv("KEYSTORE_PASS")
-                  }
-              }
-              buildTypes {"""
-              content = content.replace("    buildTypes {", signing_block, 1)
               content = re.sub(
-                  r'(release\s*\{)',
+                  r'(buildTypes\s*\{\s*release\s*\{)',
                   r'\1\n            signingConfig signingConfigs.release',
                   content,
                   count=1
               )
+              signing_block = (
+                  '    signingConfigs {\n'
+                  '        release {\n'
+                  '            storeFile file("kaixin-release.keystore")\n'
+                  '            storePassword System.getenv("KEYSTORE_PASS")\n'
+                  '            keyAlias "kaixin"\n'
+                  '            keyPassword System.getenv("KEYSTORE_PASS")\n'
+                  '        }\n'
+                  '    }\n'
+                  '    buildTypes {'
+              )
+              content = content.replace("    buildTypes {", signing_block, 1)
 
           with open(gradle_path, "w", encoding="utf-8") as f:
               f.write(content)
