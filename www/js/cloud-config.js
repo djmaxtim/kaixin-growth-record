@@ -9,7 +9,7 @@
  */
 (function (global) {
   global.KAIXIN_CLOUD_DEFAULTS = {
-    url: '',         // 填入腾讯云开发云函数 HTTP 地址（或阿里云函数计算 HTTP 地址）
+    url: 'https://cloud1-d6gra09rxc3a6-d1a46a8760b-1258415304.ap-shanghai.app.tcloudbase.com/kaixinSync',
     syncToken: '',   // 可选：如在云函数里设置了 SYNC_TOKEN，这里填相同口令；默认留空
     anonKey: '',     // 仅在使用 Supabase 时需要，腾讯云/阿里云留空即可
     tableName: 'kaixin_families'
