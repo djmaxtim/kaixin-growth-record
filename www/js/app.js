@@ -1477,22 +1477,22 @@
 
         <div class="cloud-cfg-box">
           <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer" id="toggleCloudCfgBtn">
-            <span style="font-size:13px;font-weight:700;color:#B86B00">☁️ 云端实时数据库配置（${configured ? '已配置' : '未配置'}）</span>
+            <span style="font-size:13px;font-weight:700;color:#B86B00">☁️ 腾讯云 / 阿里云同步地址（${configured ? '已配置' : '未配置'}）</span>
             <span style="font-size:12px;color:#B86B00">${showCloudCfg ? '收起 ▲' : '展开 ▼'}</span>
           </div>
           ${showCloudCfg ? `
             <div style="font-size:11.5px;color:#8C6D46;margin:8px 0 10px;line-height:1.55">
-              在免费 Supabase 项目执行 <code>supabase-setup.sql</code> 后，将 Project URL 和 anon key 粘贴到下方即可开启多人 1 秒实时同步：
+              在腾讯云开发部署 <code>cloudfunctions/kaixinSync</code> 并开启「HTTP 访问服务」，将生成的 https 地址粘贴到下方即可国内直连实时同步：
             </div>
             <div class="form-group">
-              <label class="form-label">Supabase Project URL</label>
-              <input id="cfgUrlInput" class="form-input" value="${esc(cfg.url)}" placeholder="https://xxxx.supabase.co" />
+              <label class="form-label">云函数 HTTP 访问地址</label>
+              <input id="cfgUrlInput" class="form-input" value="${esc(cfg.url)}" placeholder="https://xxxx.ap-shanghai.app.tcloudbase.com/kaixinSync" />
             </div>
             <div class="form-group">
-              <label class="form-label">Supabase anon public key</label>
-              <input id="cfgKeyInput" class="form-input" value="${esc(cfg.anonKey)}" placeholder="eyJhbGciOiJIUzI1NiIs..." />
+              <label class="form-label">接口口令（选填，未设置则留空）</label>
+              <input id="cfgTokenInput" class="form-input" value="${esc(cfg.syncToken)}" placeholder="默认留空即可" />
             </div>
-            <button class="btn-soft" id="saveCloudCfgBtn">测试连接并保存配置</button>
+            <button class="btn-soft" id="saveCloudCfgBtn">测试连接并保存</button>
           ` : ''}
         </div>
       `);
@@ -1516,8 +1516,8 @@
       if (saveCfgBtn) {
         saveCfgBtn.onclick = async () => {
           const url = document.getElementById('cfgUrlInput').value.trim();
-          const anonKey = document.getElementById('cfgKeyInput').value.trim();
-          S.setCloudOverrideConfig({ url, anonKey, tableName: 'kaixin_families' });
+          const syncToken = (document.getElementById('cfgTokenInput').value || '').trim();
+          S.setCloudOverrideConfig({ url, syncToken, anonKey: '', tableName: 'kaixin_families' });
           showToast('正在测试云端连接...');
           const res = await Sync.testConnection();
           showToast(res.message);

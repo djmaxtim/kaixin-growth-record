@@ -1,0 +1,9 @@
+{
+  "name": "kaixinSync",
+  "version": "1.0.0",
+  "description": "开心成长记录 - 腾讯云开发多人实时同步云函数（支持安卓 APK 与微信小程序共用）",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

@@ -268,8 +268,9 @@
     const defaults = global.KAIXIN_CLOUD_DEFAULTS || {};
     const override = readJSON(KEYS.CLOUD_OVERRIDE, {});
     return {
-      url: (override.url || defaults.url || '').trim().replace(/\/+$/, ''),
-      anonKey: (override.anonKey || defaults.anonKey || '').trim(),
+      url: (override.url != null ? override.url : defaults.url || '').trim().replace(/\/+$/, ''),
+      syncToken: (override.syncToken != null ? override.syncToken : defaults.syncToken || '').trim(),
+      anonKey: (override.anonKey != null ? override.anonKey : defaults.anonKey || '').trim(),
       tableName: (override.tableName || defaults.tableName || 'kaixin_families').trim()
     };
   }
@@ -277,6 +278,7 @@
   function setCloudOverrideConfig(cfg) {
     writeJSON(KEYS.CLOUD_OVERRIDE, {
       url: (cfg.url || '').trim().replace(/\/+$/, ''),
+      syncToken: (cfg.syncToken || '').trim(),
       anonKey: (cfg.anonKey || '').trim(),
       tableName: (cfg.tableName || 'kaixin_families').trim()
     });

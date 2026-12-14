@@ -3,22 +3,29 @@
 
   const state = {
     status: 'offline', // 'offline' | 'connecting' | 'online' | 'syncing' | 'error'
-    ws: null,
-    wsRef: 1,
-    heartbeatTimer: null,
-    reconnectTimer: null,
     pollTimer: null,
     pushDebounceTimer: null,
     isPushing: false,
+    isChecking: false,
     pendingPush: false,
     listeners: new Set(),
     activeCode: '',
-    lastRevision: 0
+    lastRevision: 0,
+    lastUpdatedAt: 0
   };
+
+  function getProvider() {
+    const cfg = S.getCloudConfig();
+    if (!cfg.url) return 'none';
+    if (cfg.url.indexOf('supabase.co') !== -1 && cfg.anonKey) return 'supabase';
+    return 'http'; // 腾讯云开发 HTTP 访问服务 / 阿里云函数计算 HTTP 服务
+  }
 
   function isConfigured() {
     const cfg = S.getCloudConfig();
-    return !!(cfg.url && cfg.anonKey && cfg.tableName);
+    if (!cfg.url) return false;
+    if (cfg.url.indexOf('supabase.co') !== -1) return !!cfg.anonKey;
+    return /^https?:\/\//i.test(cfg.url);
   }
 
   function formatSyncTime() {
@@ -51,99 +58,40 @@
     return state.status;
   }
 
-  function isJwtKey(key) {
-    return typeof key === 'string' && key.split('.').length === 3 && key.indexOf('eyJ') === 0;
-  }
-
-  function restHeaders(cfg, extra) {
-    const base = {
-      apikey: cfg.anonKey,
-      'Content-Type': 'application/json'
-    };
-    if (isJwtKey(cfg.anonKey)) {
-      base.Authorization = `Bearer ${cfg.anonKey}`;
-    }
-    return Object.assign(base, extra || {});
-  }
-
-  async function fetchRemoteRow(code) {
+  /* ==================== 腾讯云 / 阿里云 HTTP 协议 ==================== */
+  async function callHttpSync(bodyObj) {
     const cfg = S.getCloudConfig();
-    const url = `${cfg.url}/rest/v1/${encodeURIComponent(cfg.tableName)}?family_code=eq.${encodeURIComponent(code)}&select=*`;
-    const resp = await fetch(url, {
-      method: 'GET',
-      headers: restHeaders(cfg)
-    });
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => '');
-      throw new Error(`HTTP ${resp.status}: ${txt || '请求失败'}`);
-    }
-    const rows = await resp.json();
-    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
-  }
+    const headers = { 'Content-Type': 'application/json' };
+    if (cfg.syncToken) headers['X-Sync-Token'] = cfg.syncToken;
 
-  async function insertRemoteRow(code, payload) {
-    const cfg = S.getCloudConfig();
-    const url = `${cfg.url}/rest/v1/${encodeURIComponent(cfg.tableName)}`;
-    const body = {
-      family_code: code,
-      payload,
-      revision: 1,
-      updated_at: Date.now(),
-      updated_by: S.getMemberRole()
-    };
-    const resp = await fetch(url, {
+    const resp = await fetch(cfg.url, {
       method: 'POST',
-      headers: restHeaders(cfg, { Prefer: 'return=representation' }),
-      body: JSON.stringify(body)
+      headers,
+      body: JSON.stringify(Object.assign({}, bodyObj, cfg.syncToken ? { token: cfg.syncToken } : {}))
     });
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => '');
-      throw new Error(`创建失败 (${resp.status}): ${txt}`);
-    }
-    const rows = await resp.json();
-    const row = Array.isArray(rows) ? rows[0] : rows;
-    state.lastRevision = (row && row.revision) || 1;
-    return row;
-  }
 
-  async function updateRemoteRow(code, payload, nextRevision) {
-    const cfg = S.getCloudConfig();
-    const url = `${cfg.url}/rest/v1/${encodeURIComponent(cfg.tableName)}?family_code=eq.${encodeURIComponent(code)}`;
-    const body = {
-      payload,
-      revision: nextRevision,
-      updated_at: Date.now(),
-      updated_by: S.getMemberRole()
-    };
-    const resp = await fetch(url, {
-      method: 'PATCH',
-      headers: restHeaders(cfg, { Prefer: 'return=representation' }),
-      body: JSON.stringify(body)
-    });
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => '');
-      throw new Error(`更新失败 (${resp.status}): ${txt}`);
+    const text = await resp.text();
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      throw new Error(`服务返回非 JSON (HTTP ${resp.status})`);
     }
-    const rows = await resp.json();
-    const row = Array.isArray(rows) ? rows[0] : rows;
-    state.lastRevision = (row && row.revision) || nextRevision;
-    return row;
+    if (!resp.ok || (data && data.ok === false)) {
+      throw new Error((data && data.message) || `请求失败 (HTTP ${resp.status})`);
+    }
+    return data;
   }
 
   async function testConnection() {
     if (!isConfigured()) {
-      return { ok: false, message: '请先填写 Supabase Project URL 和 anon key' };
+      return { ok: false, message: '请先填写腾讯云/阿里云同步地址（以 https:// 开头）' };
     }
     try {
-      const cfg = S.getCloudConfig();
-      const url = `${cfg.url}/rest/v1/${encodeURIComponent(cfg.tableName)}?select=family_code&limit=1`;
-      const resp = await fetch(url, { method: 'GET', headers: restHeaders(cfg) });
-      if (!resp.ok) {
-        return { ok: false, message: `连接失败 (HTTP ${resp.status})，请检查 URL、Key 或是否已执行建表 SQL` };
-      }
-      return { ok: true, message: '连接成功！云端数据库已就绪' };
+      const res = await callHttpSync({ action: 'ping' });
+      return { ok: true, message: res.message || '连接成功！云端同步服务已就绪' };
     } catch (e) {
-      return { ok: false, message: `网络请求失败：${e.message || '请检查网络'}` };
+      return { ok: false, message: `连接失败：${e.message || '请检查地址和网络'}` };
     }
   }
 
@@ -151,36 +99,45 @@
     const familyCode = (code || S.getFamilyCode() || '').trim().toUpperCase();
     const opts = options || {};
     if (!familyCode) return { ok: false, message: '请先输入或创建家庭共享码' };
-    if (!isConfigured()) return { ok: false, message: '请先在下方配置 Supabase 云端连接' };
+    if (!isConfigured()) return { ok: false, message: '请先配置腾讯云/阿里云同步地址' };
 
-    const prevStatus = state.status;
     setStatus('syncing');
 
     try {
-      const remoteRow = await fetchRemoteRow(familyCode);
+      const pullRes = await callHttpSync({ action: 'pull', familyCode });
 
-      if (remoteRow) {
-        const mergeRes = S.mergeBundle(remoteRow.payload, {
+      if (pullRes.exists && pullRes.payload) {
+        const mergeRes = S.mergeBundle(pullRes.payload, {
           preferRemoteProfile: !!opts.isJoining
         });
-        const mergedPayload = S.exportAllData();
-        const nextRev = (Number(remoteRow.revision) || 1) + 1;
+
+        let finalRev = Number(pullRes.revision) || 1;
+        let finalUpdatedAt = Number(pullRes.updatedAt) || Date.now();
 
         if (!opts.pullOnly) {
-          await updateRemoteRow(familyCode, mergedPayload, nextRev);
-        } else {
-          state.lastRevision = Number(remoteRow.revision) || state.lastRevision;
+          const mergedPayload = S.exportAllData();
+          const pushRes = await callHttpSync({
+            action: 'push',
+            familyCode,
+            payload: mergedPayload,
+            updatedBy: S.getMemberRole(),
+            createIfMissing: true
+          });
+          finalRev = Number(pushRes.revision) || finalRev + 1;
+          finalUpdatedAt = Number(pushRes.updatedAt) || Date.now();
         }
 
+        state.lastRevision = Math.max(state.lastRevision, finalRev);
+        state.lastUpdatedAt = Math.max(state.lastUpdatedAt, finalUpdatedAt);
         S.setFamilyCode(familyCode);
         S.setLastSyncAt(formatSyncTime());
-        setStatus(state.ws && state.ws.readyState === 1 ? 'online' : prevStatus === 'online' ? 'online' : 'online');
+        setStatus('online');
 
         if (mergeRes.changedCount > 0) {
           emit({
             type: 'remote_update',
             changedCount: mergeRes.changedCount,
-            updatedBy: remoteRow.updated_by || mergeRes.updatedBy || '家人'
+            updatedBy: pullRes.updatedBy || mergeRes.updatedBy || '家人'
           });
         }
 
@@ -198,7 +155,15 @@
 
       // 创建新家庭记录
       const payload = S.exportAllData();
-      await insertRemoteRow(familyCode, payload);
+      const pushRes = await callHttpSync({
+        action: 'push',
+        familyCode,
+        payload,
+        updatedBy: S.getMemberRole(),
+        createIfMissing: true
+      });
+      state.lastRevision = Number(pushRes.revision) || 1;
+      state.lastUpdatedAt = Number(pushRes.updatedAt) || Date.now();
       S.setFamilyCode(familyCode);
       S.setLastSyncAt(formatSyncTime());
       setStatus('online');
@@ -209,21 +174,39 @@
     }
   }
 
+  async function checkAndPullIfNeeded(code) {
+    if (state.isChecking || state.isPushing || !code || !isConfigured()) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    state.isChecking = true;
+    try {
+      const info = await callHttpSync({ action: 'check', familyCode: code });
+      if (state.status !== 'online' && state.status !== 'syncing') {
+        setStatus('online');
+      }
+      if (!info.exists) return;
+      const remoteRev = Number(info.revision) || 0;
+      const remoteTs = Number(info.updatedAt) || 0;
+      if (remoteRev > state.lastRevision || remoteTs > state.lastUpdatedAt) {
+        await syncWithCloud(code, { pullOnly: true });
+      }
+    } catch (e) {
+      setStatus('error');
+    } finally {
+      state.isChecking = false;
+    }
+  }
+
   async function createFamily() {
     const code = S.generateFamilyCode();
     const res = await syncWithCloud(code, { isJoining: false });
-    if (res.ok) {
-      startRealtime(code);
-    }
+    if (res.ok) startRealtime(code);
     return Object.assign({ code }, res);
   }
 
   async function joinFamily(code) {
     const clean = (code || '').trim().toUpperCase();
     const res = await syncWithCloud(clean, { isJoining: true });
-    if (res.ok) {
-      startRealtime(clean);
-    }
+    if (res.ok) startRealtime(clean);
     return Object.assign({ code: clean }, res);
   }
 
@@ -250,161 +233,38 @@
     }, 300);
   }
 
-  function cleanupSocket() {
-    clearInterval(state.heartbeatTimer);
-    clearTimeout(state.reconnectTimer);
-    state.heartbeatTimer = null;
-    state.reconnectTimer = null;
-    if (state.ws) {
-      try {
-        state.ws.onopen = null;
-        state.ws.onmessage = null;
-        state.ws.onerror = null;
-        state.ws.onclose = null;
-        state.ws.close();
-      } catch (e) {}
-      state.ws = null;
-    }
-  }
-
-  function startFallbackPolling(code) {
+  function startRealtime(code) {
+    const familyCode = (code || S.getFamilyCode() || '').trim().toUpperCase();
     clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(() => {
-      if (!state.activeCode || document.hidden) return;
-      if (state.ws && state.ws.readyState === 1) return;
-      syncWithCloud(code, { pullOnly: true }).catch(() => {});
-    }, 6000);
-  }
+    state.pollTimer = null;
 
-  function connectWebSocket(code) {
-    cleanupSocket();
-    if (!code || !isConfigured()) {
+    if (!familyCode || !isConfigured()) {
+      state.activeCode = '';
       setStatus('offline');
       return;
     }
 
-    const cfg = S.getCloudConfig();
-    const wsBase = cfg.url.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
-    const wsUrl = `${wsBase}/realtime/v1/websocket?apikey=${encodeURIComponent(cfg.anonKey)}&vsn=1.0.0`;
-
-    setStatus('connecting');
-    let ws = null;
-    try {
-      ws = new WebSocket(wsUrl);
-    } catch (e) {
-      setStatus('error');
-      startFallbackPolling(code);
-      return;
-    }
-
-    state.ws = ws;
-    const topic = `realtime:public:${cfg.tableName}`;
-
-    ws.onopen = () => {
-      if (state.ws !== ws) return;
-      const joinPayload = {
-        config: {
-          broadcast: { self: false },
-          presence: { key: '' },
-          postgres_changes: [
-            {
-              event: '*',
-              schema: 'public',
-              table: cfg.tableName,
-              filter: `family_code=eq.${code}`
-            }
-          ]
-        }
-      };
-      if (isJwtKey(cfg.anonKey)) {
-        joinPayload.access_token = cfg.anonKey;
-      }
-      const joinMsg = {
-        topic,
-        event: 'phx_join',
-        payload: joinPayload,
-        ref: String(state.wsRef++)
-      };
-      ws.send(JSON.stringify(joinMsg));
-      setStatus('online');
-
-      state.heartbeatTimer = setInterval(() => {
-        if (ws.readyState === 1) {
-          ws.send(
-            JSON.stringify({
-              topic: 'phoenix',
-              event: 'heartbeat',
-              payload: {},
-              ref: String(state.wsRef++)
-            })
-          );
-        }
-      }, 25000);
-    };
-
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data);
-        if (msg.event === 'postgres_changes' && msg.payload) {
-          const data = msg.payload.data || msg.payload;
-          const rec = data.record || data.new;
-          if (!rec || rec.family_code !== code || !rec.payload) return;
-          const rev = Number(rec.revision) || 0;
-          if (rev > 0 && rev <= state.lastRevision) return;
-          state.lastRevision = Math.max(state.lastRevision, rev);
-
-          const mergeRes = S.mergeBundle(rec.payload, { preferRemoteProfile: false });
-          S.setLastSyncAt(formatSyncTime());
-          if (mergeRes.changedCount > 0) {
-            emit({
-              type: 'remote_update',
-              changedCount: mergeRes.changedCount,
-              updatedBy: rec.updated_by || mergeRes.updatedBy || '家人'
-            });
-          }
-        }
-      } catch (e) {}
-    };
-
-    ws.onerror = () => {
-      setStatus('error');
-    };
-
-    ws.onclose = () => {
-      if (state.ws !== ws) return;
-      clearInterval(state.heartbeatTimer);
-      state.heartbeatTimer = null;
-      if (state.activeCode === code) {
-        setStatus('connecting');
-        startFallbackPolling(code);
-        state.reconnectTimer = setTimeout(() => {
-          if (state.activeCode === code) connectWebSocket(code);
-        }, 4000);
-      }
-    };
-  }
-
-  function startRealtime(code) {
-    const familyCode = (code || S.getFamilyCode() || '').trim().toUpperCase();
-    if (!familyCode || !isConfigured()) {
-      stopRealtime();
-      return;
-    }
     state.activeCode = familyCode;
-    connectWebSocket(familyCode);
-    startFallbackPolling(familyCode);
+    setStatus('connecting');
+    checkAndPullIfNeeded(familyCode);
+
+    // 3 秒轻量级 revision 心跳检测（单次仅 ~80 字节，变更时立刻拉取合并）
+    state.pollTimer = setInterval(() => {
+      checkAndPullIfNeeded(familyCode);
+    }, 3000);
   }
 
   function stopRealtime() {
     state.activeCode = '';
     clearInterval(state.pollTimer);
     state.pollTimer = null;
-    cleanupSocket();
     setStatus('offline');
   }
 
   function leaveFamily() {
     stopRealtime();
+    state.lastRevision = 0;
+    state.lastUpdatedAt = 0;
     S.setFamilyCode('');
     S.setLastSyncAt('');
     emit({ type: 'status', status: 'offline' });
@@ -414,14 +274,12 @@
     const code = S.getFamilyCode();
     if (code && isConfigured()) {
       startRealtime(code);
-      syncWithCloud(code, { pullOnly: true }).catch(() => {});
     }
 
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         const c = S.getFamilyCode();
         if (c && isConfigured()) {
-          connectWebSocket(c);
           syncWithCloud(c, { isJoining: false }).catch(() => {});
         }
       });
@@ -432,8 +290,7 @@
         if (!document.hidden) {
           const c = S.getFamilyCode();
           if (c && isConfigured()) {
-            if (!state.ws || state.ws.readyState !== 1) connectWebSocket(c);
-            syncWithCloud(c, { pullOnly: true }).catch(() => {});
+            checkAndPullIfNeeded(c);
           }
         }
       });
@@ -441,6 +298,7 @@
   }
 
   global.KaixinSync = {
+    getProvider,
     isConfigured,
     getStatus,
     subscribe,
