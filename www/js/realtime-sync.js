@@ -61,13 +61,12 @@
   /* ==================== 腾讯云 / 阿里云 HTTP 协议 ==================== */
   async function callHttpSync(bodyObj) {
     const cfg = S.getCloudConfig();
-    const headers = { 'Content-Type': 'application/json' };
-    if (cfg.syncToken) headers['X-Sync-Token'] = cfg.syncToken;
-
+    const payloadObj = Object.assign({}, bodyObj, cfg.syncToken ? { token: cfg.syncToken } : {});
+    // 使用 text/plain 简单请求避免 WebView CORS OPTIONS 预检拦截；配合 CapacitorHttp 原生网络层彻底无跨域问题
     const resp = await fetch(cfg.url, {
       method: 'POST',
-      headers,
-      body: JSON.stringify(Object.assign({}, bodyObj, cfg.syncToken ? { token: cfg.syncToken } : {}))
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify(payloadObj)
     });
 
     const text = await resp.text();

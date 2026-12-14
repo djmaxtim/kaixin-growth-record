@@ -6,6 +6,11 @@
   "server": {
     "cleartext": true
   },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  },
   "android": {
     "backgroundColor": "#FFFBF7",
     "allowMixedContent": true
