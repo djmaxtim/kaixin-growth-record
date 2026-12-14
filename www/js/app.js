@@ -26,6 +26,9 @@
   const posterImg = document.getElementById('posterImg');
   const posterTitle = document.getElementById('posterTitle');
   const avatarInput = document.getElementById('avatarFileInput');
+  const photoCameraInput = document.getElementById('photoCameraInput');
+  const photoAlbumInput = document.getElementById('photoAlbumInput');
+  const photoLightbox = document.getElementById('photoLightbox');
   const toastEl = document.getElementById('toast');
 
   let toastTimer = null;
@@ -124,6 +127,80 @@
     if (e.target === posterOverlay) posterOverlay.classList.add('hidden');
   });
 
+  document.getElementById('closeLightboxBtn').addEventListener('click', () => {
+    photoLightbox.classList.add('hidden');
+  });
+  photoLightbox.addEventListener('click', (e) => {
+    if (e.target === photoLightbox) photoLightbox.classList.add('hidden');
+  });
+
+  function compressPhotoFile(file, maxSide, quality) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('解析图片失败'));
+        img.onload = () => {
+          const limit = maxSide || 720;
+          let w = img.width;
+          let h = img.height;
+          if (w > limit || h > limit) {
+            if (w >= h) {
+              h = Math.round((h * limit) / w);
+              w = limit;
+            } else {
+              w = Math.round((w * limit) / h);
+              h = limit;
+            }
+          }
+          const c = document.createElement('canvas');
+          c.width = w;
+          c.height = h;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(c.toDataURL('image/jpeg', quality || 0.68));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function openPhotoLightbox(photo, dateStr, onDeleted) {
+    if (!photo || !photo.dataUrl) return;
+    const li = L ? L.getLunarInfo(dateStr) : { lunarText: '' };
+    const meta = `${dateStr}${li.lunarText ? ' · ' + li.lunarText : ''} ${photo.time || ''}`;
+    document.getElementById('lightboxMeta').textContent = meta;
+    document.getElementById('lightboxImg').src = photo.dataUrl;
+    const capText = [photo.caption, photo.updatedBy || photo.recordedBy ? `（${photo.updatedBy || photo.recordedBy}记录）` : ''].filter(Boolean).join(' ');
+    const capEl = document.getElementById('lightboxCaption');
+    capEl.textContent = capText || '宝宝的成长瞬间';
+
+    document.getElementById('saveLightboxBtn').onclick = () => {
+      const a = document.createElement('a');
+      a.href = photo.dataUrl;
+      a.download = `开心成长照片_${dateStr}_${photo.time ? photo.time.replace(':', '') : '0000'}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast('照片已保存');
+    };
+
+    document.getElementById('delLightboxBtn').onclick = () => {
+      if (!confirm('确定要删除这张成长照片吗？')) return;
+      const rec = S.getDailyRecord(dateStr);
+      rec.photos = S.markItemDeleted(rec.photos, photo.id);
+      S.saveDailyRecord(dateStr, rec);
+      Sync.pushLocalChanges();
+      photoLightbox.classList.add('hidden');
+      if (onDeleted) onDeleted();
+      showToast('照片已删除');
+    };
+
+    photoLightbox.classList.remove('hidden');
+  }
+
   /* 底部导航切换 */
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -154,6 +231,7 @@
     });
     const activeExercises = S.getActiveItems(record.exercises);
     const activeCares = S.getActiveItems(record.cares);
+    const activePhotos = S.getActiveItems(record.photos);
     const summary = S.summarizeDay(record);
     const syncMeta = getSyncBarMeta();
     const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, state.currentDate);
@@ -336,6 +414,30 @@
           <button class="record-del" data-del="cares" data-id="${it.id}">×</button>
         `)}
 
+        <!-- 每日成长照片（拍照 / 上传） -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <div class="card-icon" style="background:#FFF0EB">📷</div>
+              <span class="card-title">每日成长照片</span>
+              <span class="card-subtitle">${activePhotos.length} 张</span>
+            </div>
+            <button class="add-btn" id="addPhotoBtn">+ 拍/传照片</button>
+          </div>
+          ${!activePhotos.length
+            ? '<div class="empty-tip">拍一张或上传宝宝今天的照片，记录每天的小变化</div>'
+            : `
+              <div class="photo-grid">
+                ${activePhotos.map((ph) => `
+                  <div class="photo-tile" data-view-photo="${ph.id}">
+                    <img src="${esc(ph.dataUrl)}" alt="成长照片" />
+                    <span class="photo-badge">${esc(ph.caption || ph.time || '')}</span>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+        </div>
+
         <!-- 体重记录（非每日必填） -->
         <div class="card">
           <div class="card-header">
@@ -401,6 +503,14 @@
     document.getElementById('openProfileBtn').onclick = openProfileModal;
     document.getElementById('syncStatusBar').onclick = openFamilySyncModal;
     document.getElementById('openStatusBtn').onclick = openStatusModal;
+    document.getElementById('addPhotoBtn').onclick = openPhotoModal;
+    mainEl.querySelectorAll('[data-view-photo]').forEach((el) => {
+      el.onclick = () => {
+        const rec = S.getDailyRecord(state.currentDate);
+        const ph = S.getActiveItems(rec.photos).find((p) => p.id === el.dataset.viewPhoto);
+        if (ph) openPhotoLightbox(ph, state.currentDate, renderDaily);
+      };
+    });
     document.getElementById('prevDayBtn').onclick = () => {
       state.currentDate = D.shiftDate(state.currentDate, -1);
       renderDaily();
@@ -723,6 +833,23 @@
           `}
         </div>
 
+        ${ps.periodPhotos && ps.periodPhotos.length ? `
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-wrap"><div class="card-icon" style="background:#FFF0EB">📷</div><span class="card-title">${isMonth ? '本月' : '本周'}成长照片墙</span></div>
+              <span class="card-subtitle">共 ${ps.periodPhotos.length} 张</span>
+            </div>
+            <div class="photo-grid">
+              ${ps.periodPhotos.map((ph, idx) => `
+                <div class="photo-tile" data-wall-idx="${idx}">
+                  <img src="${esc(ph.dataUrl)}" alt="成长照片" />
+                  <span class="photo-badge">${esc(ph.mmdd)}${ph.caption ? ' · ' + esc(ph.caption) : ''}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
         <div class="card">
           <div class="card-header">
             <div class="card-title-wrap"><div class="card-icon" style="background:#ECF6FF">📅</div><span class="card-title">${isMonth ? '本月' : '本周'}每日明细</span></div>
@@ -746,6 +873,7 @@
                       ${d.summary.supplementCount ? `<span class="tag tag-mint">补剂 ${esc(d.summary.supplementText)}</span>` : ''}
                       ${d.summary.exerciseCount ? `<span class="tag tag-amber">早教 ${d.summary.exerciseCount}项</span>` : ''}
                       ${d.summary.careCount ? `<span class="tag tag-pink">护理 ${d.summary.careCount}项</span>` : ''}
+                      ${d.summary.photoCount ? `<span class="tag tag-peach">📷 ${d.summary.photoCount}张</span>` : ''}
                     </div>
                   ` : ''}
                 </div>
@@ -808,6 +936,12 @@
     });
 
     document.getElementById('statsAddWeightBtn').onclick = () => openRecordModal('weight', '');
+    mainEl.querySelectorAll('[data-wall-idx]').forEach((el) => {
+      el.onclick = () => {
+        const ph = ps.periodPhotos[Number(el.dataset.wallIdx)];
+        if (ph) openPhotoLightbox(ph, ph.date, renderStats);
+      };
+    });
     mainEl.querySelectorAll('[data-edit-w]').forEach((el) => {
       el.onclick = () => openRecordModal('weight', el.dataset.editW);
     });
@@ -1038,6 +1172,105 @@
       reader.readAsDataURL(file);
     };
 
+    draw();
+  }
+
+  /* ==================== 弹窗：拍照 / 上传每日成长照片 ==================== */
+  function openPhotoModal() {
+    let photoDataUrl = '';
+    let timeVal = D.getNowTimeStr();
+    let captionVal = '';
+
+    function draw() {
+      openSheet(`
+        <div class="modal-header">
+          <span class="modal-title">📷 添加每日成长照片 (${state.currentDate})</span>
+          <button class="icon-close-btn" id="closeSheetBtn">×</button>
+        </div>
+
+        ${photoDataUrl
+          ? `<img src="${esc(photoDataUrl)}" class="photo-upload-preview" alt="预览照片" />`
+          : '<div class="empty-tip" style="background:#FAF5F2;border-radius:14px;padding:24px 12px;margin-bottom:12px">点击下方按钮直接拍照或从手机相册选择</div>'}
+
+        <div class="form-row-2" style="margin-bottom:13px">
+          <button class="btn-soft flex-1" id="pickCameraBtn">📷 直接拍照</button>
+          <button class="btn-soft flex-1" id="pickAlbumBtn">🖼️ 从相册上传</button>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">拍摄时间</label>
+          <input id="pTime" type="time" class="form-input" value="${esc(timeVal)}" />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">记录这一刻的变化（选填）</label>
+          <input id="pCaption" class="form-input" value="${esc(captionVal)}" placeholder="例如：今天学会抬头啦、笑得超开心" />
+        </div>
+
+        <button class="btn-primary" id="savePhotoBtn">保存成长照片</button>
+      `);
+
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      const syncDraft = () => {
+        timeVal = document.getElementById('pTime').value || timeVal;
+        captionVal = document.getElementById('pCaption').value;
+      };
+      document.getElementById('pickCameraBtn').onclick = () => {
+        syncDraft();
+        photoCameraInput.value = '';
+        photoCameraInput.click();
+      };
+      document.getElementById('pickAlbumBtn').onclick = () => {
+        syncDraft();
+        photoAlbumInput.value = '';
+        photoAlbumInput.click();
+      };
+      document.getElementById('savePhotoBtn').onclick = () => {
+        syncDraft();
+        if (!photoDataUrl) return showToast('请先拍照或选择一张照片');
+        const rec = S.getDailyRecord(state.currentDate);
+        const list = (rec.photos || []).slice();
+        const role = S.getMemberRole();
+        list.push(
+          S.markItemUpdated(
+            {
+              id: S.genId('photo'),
+              time: timeVal || D.getNowTimeStr(),
+              dataUrl: photoDataUrl,
+              caption: captionVal.trim(),
+              recordedBy: role
+            },
+            role
+          )
+        );
+        list.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+        rec.photos = list;
+        try {
+          S.saveDailyRecord(state.currentDate, rec);
+        } catch (err) {
+          return showToast('本地存储空间不足，请先清理部分旧照片');
+        }
+        Sync.pushLocalChanges();
+        closeSheet();
+        renderDaily();
+        showToast('成长照片已保存并同步');
+      };
+    }
+
+    const handlePicked = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      showToast('正在压缩处理照片...');
+      try {
+        photoDataUrl = await compressPhotoFile(file, 720, 0.68);
+        draw();
+      } catch (err) {
+        showToast('照片处理失败，请重试');
+      }
+    };
+
+    photoCameraInput.onchange = handlePicked;
+    photoAlbumInput.onchange = handlePicked;
     draw();
   }
 

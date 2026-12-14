@@ -32,7 +32,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Set Android app icon
+      - name: Set Android app icon & camera permission
         run: |
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
@@ -40,6 +40,16 @@ jobs:
             cp www/assets/icon-512.png "android/app/src/main/res/$dir/ic_launcher.png"
             cp www/assets/icon-512.png "android/app/src/main/res/$dir/ic_launcher_round.png"
           done
+          python3 - << 'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          with open(p, "r", encoding="utf-8") as f:
+              xml = f.read()
+          perm = '    <uses-permission android:name="android.permission.CAMERA" />'
+          if perm not in xml:
+              xml = xml.replace("<application", perm + "\n    <application", 1)
+              with open(p, "w", encoding="utf-8") as f:
+                  f.write(xml)
+          PY
 
       - name: Configure auto version & fixed release signing
         id: sign_cfg

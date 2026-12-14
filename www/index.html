@@ -59,8 +59,28 @@
     </div>
   </div>
 
-  <!-- 隐藏的文件选择控件（用于更换宝宝头像） -->
+  <!-- 隐藏的文件选择控件（头像 / 每日拍照与相册上传） -->
   <input id="avatarFileInput" type="file" accept="image/*" class="hidden" />
+  <input id="photoCameraInput" type="file" accept="image/*" capture="environment" class="hidden" />
+  <input id="photoAlbumInput" type="file" accept="image/*" class="hidden" />
+
+  <!-- 全屏照片查看器 -->
+  <div id="photoLightbox" class="lightbox-mask hidden">
+    <div class="lightbox-card">
+      <div class="lightbox-head">
+        <span id="lightboxMeta" class="lightbox-meta"></span>
+        <button class="icon-close-btn" id="closeLightboxBtn">×</button>
+      </div>
+      <div class="lightbox-img-wrap">
+        <img id="lightboxImg" class="lightbox-img" alt="成长照片" />
+      </div>
+      <div id="lightboxCaption" class="lightbox-caption"></div>
+      <div class="poster-actions">
+        <button id="saveLightboxBtn" class="btn-soft flex-1">保存图片</button>
+        <button id="delLightboxBtn" class="btn-secondary flex-1" style="margin-top:0;color:#D95B3B;background:#FFF2ED">删除照片</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Toast 轻提示 -->
   <div id="toast" class="toast hidden"></div>

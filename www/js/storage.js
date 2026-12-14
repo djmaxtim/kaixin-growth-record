@@ -144,7 +144,8 @@
       supplements: [],
       sleeps: [],
       exercises: [],
-      cares: []
+      cares: [],
+      photos: []
     };
   }
 
@@ -434,6 +435,7 @@
     const supplements = getActiveItems(record.supplements);
     const exercises = getActiveItems(record.exercises);
     const cares = getActiveItems(record.cares);
+    const photos = getActiveItems(record.photos);
 
     const totalMilk = feedings.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
     let peeCount = 0;
@@ -466,13 +468,15 @@
       exerciseCount: exercises.length,
       totalExerciseMin,
       careCount: cares.length,
+      photoCount: photos.length,
       hasActivity:
         feedings.length > 0 ||
         diapers.length > 0 ||
         sleeps.length > 0 ||
         supplements.length > 0 ||
         exercises.length > 0 ||
-        cares.length > 0
+        cares.length > 0 ||
+        photos.length > 0
     };
   }
 
@@ -488,6 +492,8 @@
     let totalExercises = 0;
     let totalExerciseMin = 0;
     let totalCares = 0;
+    let totalPhotos = 0;
+    const periodPhotos = [];
     let recordedDays = 0;
     let milkDays = 0;
     let sleepDays = 0;
@@ -521,6 +527,10 @@
       totalExercises += summary.exerciseCount;
       totalExerciseMin += summary.totalExerciseMin;
       totalCares += summary.careCount;
+      totalPhotos += summary.photoCount;
+      getActiveItems(rec.photos).forEach((ph) => {
+        periodPhotos.push(Object.assign({}, ph, { date: d.date, mmdd: d.mmdd }));
+      });
 
       return {
         date: d.date,
@@ -565,6 +575,8 @@
       totalExercises,
       totalExerciseMin,
       totalCares,
+      totalPhotos,
+      periodPhotos: periodPhotos.reverse(),
       vaccineCount: periodVaccines.length,
       periodVaccines,
       days
@@ -661,7 +673,7 @@
         }
       }
 
-      ['feedings', 'diapers', 'supplements', 'sleeps', 'exercises', 'cares'].forEach((field) => {
+      ['feedings', 'diapers', 'supplements', 'sleeps', 'exercises', 'cares', 'photos'].forEach((field) => {
         const res = mergeArrayLWW(lRec[field], rRec[field], timeSort);
         merged[field] = res.list;
         changedCount += res.changedCount;
