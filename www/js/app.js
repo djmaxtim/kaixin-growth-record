@@ -467,7 +467,7 @@
                 <div class="card-header" style="margin-bottom:8px">
                   <div class="card-title-wrap" data-edit-vac="${v.id}" style="cursor:pointer">
                     <span class="card-title">${esc(v.name)}</span>
-                    <span class="tag tag-mint">${esc(v.dose || '第1剂')}</span>
+                    <span class="tag tag-mint">${esc(v.dose || '第1剂')}${v.totalDoses ? ' / 共' + v.totalDoses + '针' : ''}</span>
                   </div>
                   <button class="record-del" data-del-vac="${v.id}">×</button>
                 </div>
@@ -561,6 +561,14 @@
       : '';
 
     const isMonth = state.statsMode === 'month';
+    const monthlySummary = isMonth ? S.getMonthlySummary(state.monthAnchor) : null;
+    const monthVacNames = (ps.periodVaccines || []).map((v) => `${v.name}(${v.dose || '第1剂'})`).join('、');
+    const hasWrittenSummary = !!(
+      monthlySummary &&
+      ((monthlySummary.milestones && monthlySummary.milestones.length) ||
+        (monthlySummary.highlights && monthlySummary.highlights.trim()) ||
+        (monthlySummary.nextGoal && monthlySummary.nextGoal.trim()))
+    );
 
     mainEl.innerHTML = `
       <div class="container">
@@ -611,6 +619,34 @@
             <div class="kpi-box tile-mint"><span class="kpi-num">${ps.totalSupplements} 次</span><span class="kpi-label">每日补剂</span><span class="kpi-sub">早教 ${ps.totalExercises}次 · 护理 ${ps.totalCares}次</span></div>
           </div>
         </div>
+
+        ${isMonth ? `
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <div class="card-icon" style="background:#FFF0EB">📝</div>
+                <span class="card-title">${periodInfo.label}月度总结</span>
+                ${monthlySummary.updatedBy ? `<span class="recorder-pill">${esc(monthlySummary.updatedBy)}更新</span>` : ''}
+              </div>
+              <button class="add-btn" id="editMonthlySummaryBtn">${hasWrittenSummary ? '✏️ 编辑总结' : '+ 写月度总结'}</button>
+            </div>
+
+            <div class="monthly-auto-box">
+              <div>✨ <b>本月数据亮点</b>：累计记录 <b>${ps.recordedDays}</b> 天，共喝奶 <b>${ps.totalMilk} ml</b>（日均 ${ps.avgMilk} ml），日均睡眠 <b>${ps.avgSleepHours} 小时</b>，早教锻炼 <b>${ps.totalExercises} 次</b>（共 ${ps.totalExerciseMin} 分钟）。</div>
+              ${monthVacNames ? `<div style="margin-top:4px">💉 <b>本月接种疫苗</b>：${esc(monthVacNames)}</div>` : ''}
+              ${latestW ? `<div style="margin-top:4px">⚖️ <b>当前体重</b>：${latestW} kg${gainFromBirth ? '（较出生 ' + gainFromBirth + '）' : ''}</div>` : ''}
+            </div>
+
+            ${monthlySummary.milestones && monthlySummary.milestones.length ? `
+              <div class="chip-list" style="margin-bottom:10px;gap:6px">
+                ${monthlySummary.milestones.map((m) => `<span class="tag tag-amber">🌟 ${esc(m)}</span>`).join('')}
+              </div>
+            ` : ''}
+
+            ${monthlySummary.highlights ? `<div class="monthly-note-box">${esc(monthlySummary.highlights)}</div>` : (!hasWrittenSummary ? '<div class="empty-tip" style="padding:8px 0 4px">还没有写本月总结，点击右上角记录宝宝这个月的成长瞬间与里程碑吧</div>' : '')}
+            ${monthlySummary.nextGoal ? `<div class="monthly-goal-box">🎯 <b>下月小目标</b>：${esc(monthlySummary.nextGoal)}</div>` : ''}
+          </div>
+        ` : ''}
 
         <div class="card">
           <div class="card-header">
@@ -782,7 +818,8 @@
         daysSinceBirth,
         ageDetail: D.formatAgeDetail(profile.birthDate, today),
         periodStats: ps,
-        weightSummary: { latest: latestW, gainFromBirth }
+        weightSummary: { latest: latestW, gainFromBirth },
+        monthlySummary: isMonth ? monthlySummary : null
       });
       state.lastPosterUrl = url;
       posterTitle.textContent = `${isMonth ? '本月' : '本周'}汇总分享图`;
@@ -792,6 +829,11 @@
     document.getElementById('genPosterTopBtn').onclick = handleGenPoster;
     document.getElementById('genPosterBotBtn').onclick = handleGenPoster;
 
+    const editMSBtn = document.getElementById('editMonthlySummaryBtn');
+    if (editMSBtn) {
+      editMSBtn.onclick = () => openMonthlySummaryModal(state.monthAnchor, periodInfo.label);
+    }
+
     document.getElementById('copyReportBtn').onclick = () => {
       const lines = [
         `【开心成长记录 · ${profile.name || '开心'}${isMonth ? '月报' : '周报'}】`,
@@ -800,7 +842,10 @@
         `😴 睡眠：总计 ${ps.totalSleepText}，日均 ${ps.avgSleepHours}小时`,
         `🧷 纸尿裤：小便 ${ps.totalPee}次 / 大便 ${ps.totalPoop}次`,
         `💊 补剂：${ps.totalSupplements}次 | 🤸 早教：${ps.totalExercises}次 | 🛁 护理：${ps.totalCares}次`,
-        latestW ? `⚖️ 最新体重：${latestW}kg${gainFromBirth ? '（较出生 ' + gainFromBirth + '）' : ''}` : ''
+        latestW ? `⚖️ 最新体重：${latestW}kg${gainFromBirth ? '（较出生 ' + gainFromBirth + '）' : ''}` : '',
+        isMonth && monthlySummary.milestones && monthlySummary.milestones.length ? `🌟 本月里程碑：${monthlySummary.milestones.join('、')}` : '',
+        isMonth && monthlySummary.highlights ? `📝 月度总结：${monthlySummary.highlights}` : '',
+        isMonth && monthlySummary.nextGoal ? `🎯 下月小目标：${monthlySummary.nextGoal}` : ''
       ].filter(Boolean);
       copyText(lines.join('\n'), '文字汇总已复制');
     };
@@ -1234,11 +1279,19 @@
   /* ==================== 弹窗：疫苗记录 ==================== */
   function openVaccineModal(target) {
     let dose = (target && target.dose) || '第1剂';
+    let totalDoses = (target && target.totalDoses) ? Number(target.totalDoses) : 0;
     const editId = target && target.id ? target.id : '';
     openSheet(`
       <div class="modal-header"><span class="modal-title">${editId ? '编辑疫苗记录' : '新增疫苗记录'}</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
-      <div class="form-group"><label class="form-label">疫苗名称</label><input id="vName" class="form-input" value="${esc(target ? target.name : '')}" placeholder="如：乙肝疫苗、百白破" /></div>
-      <div class="form-group"><label class="form-label">剂次</label><div class="chip-list">${['第1剂', '第2剂', '第3剂', '第4剂', '加强针'].map((d) => `<span class="chip ${dose === d ? 'active' : ''}" data-dose="${d}">${d}</span>`).join('')}</div></div>
+      <div class="form-group"><label class="form-label">疫苗名称</label><input id="vName" class="form-input" value="${esc(target ? target.name : '')}" placeholder="如：乙肝疫苗、百白破、五联疫苗" /></div>
+      <div class="form-group"><label class="form-label">当前剂次（支持最多 6 针及加强针）</label><div class="chip-list">${S.VACCINE_DOSES.map((d) => `<span class="chip ${dose === d ? 'active' : ''}" data-dose="${d}">${d}</span>`).join('')}</div></div>
+      <div class="form-group">
+        <label class="form-label">计划总针数（选填，方便查看接种进度）</label>
+        <div class="chip-list">
+          <span class="chip ${!totalDoses ? 'active' : ''}" data-total="0">不填</span>
+          ${S.VACCINE_TOTAL_OPTIONS.map((n) => `<span class="chip ${totalDoses === n ? 'active' : ''}" data-total="${n}">共${n}针</span>`).join('')}
+        </div>
+      </div>
       <div class="form-row-2">
         <div class="form-group flex-1"><label class="form-label">接种日期</label><input id="vDate" type="date" class="form-input" value="${esc(target && target.date ? target.date : D.getTodayStr())}" /></div>
         <div class="form-group flex-1"><label class="form-label">下次提醒</label><input id="vNext" type="date" class="form-input" value="${esc(target ? target.nextDate || '' : '')}" /></div>
@@ -1254,6 +1307,12 @@
         modalSheet.querySelectorAll('[data-dose]').forEach((x) => x.classList.toggle('active', x === el));
       };
     });
+    modalSheet.querySelectorAll('[data-total]').forEach((el) => {
+      el.onclick = () => {
+        totalDoses = Number(el.dataset.total) || 0;
+        modalSheet.querySelectorAll('[data-total]').forEach((x) => x.classList.toggle('active', x === el));
+      };
+    });
     document.getElementById('saveVacBtn').onclick = () => {
       const name = document.getElementById('vName').value.trim();
       if (!name) return showToast('请输入疫苗名称');
@@ -1262,6 +1321,7 @@
         id: editId || S.genId('vac'),
         name,
         dose,
+        totalDoses: totalDoses || '',
         date: document.getElementById('vDate').value || D.getTodayStr(),
         nextDate: document.getElementById('vNext').value || '',
         location: document.getElementById('vLoc').value.trim(),
@@ -1276,6 +1336,89 @@
       renderVaccine();
       showToast('已保存疫苗记录');
     };
+  }
+
+  /* ==================== 弹窗：月度总结编辑 ==================== */
+  function openMonthlySummaryModal(yearMonth, monthLabel) {
+    const existing = S.getMonthlySummary(yearMonth);
+    let selectedMilestones = (existing.milestones || []).slice();
+    let highlightsVal = existing.highlights || '';
+    let nextGoalVal = existing.nextGoal || '';
+
+    function draw() {
+      const allChips = [...S.MILESTONE_PRESETS];
+      selectedMilestones.forEach((m) => {
+        if (allChips.indexOf(m) === -1) allChips.push(m);
+      });
+
+      openSheet(`
+        <div class="modal-header">
+          <span class="modal-title">📝 ${esc(monthLabel || yearMonth)} 月度总结</span>
+          <button class="icon-close-btn" id="closeSheetBtn">×</button>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">本月成长里程碑（可多选）</label>
+          <div class="chip-list">
+            ${allChips.map((m) => `<span class="chip ${selectedMilestones.indexOf(m) !== -1 ? 'active' : ''}" data-ms="${esc(m)}">${esc(m)}</span>`).join('')}
+          </div>
+          <div class="form-row-2" style="margin-top:8px">
+            <input id="customMsInput" class="form-input flex-1" placeholder="添加自定义里程碑（如：第一次游泳）" />
+            <button class="add-btn" style="height:44px;padding:0 16px" id="addCustomMsBtn">+ 添加</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">本月总结与难忘瞬间</label>
+          <textarea id="msHighlights" class="form-textarea" style="min-height:110px" placeholder="记录宝宝这个月的奶量/睡眠变化、有趣的新技能、体检反馈或爸妈寄语...">${esc(highlightsVal)}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">下月小目标（选填）</label>
+          <input id="msNextGoal" class="form-input" value="${esc(nextGoalVal)}" placeholder="例如：多练习俯趴抬头、规律晚间作息" />
+        </div>
+
+        <button class="btn-primary" id="saveMonthlySummaryBtn">保存月度总结</button>
+      `);
+
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      const syncDraft = () => {
+        highlightsVal = document.getElementById('msHighlights').value;
+        nextGoalVal = document.getElementById('msNextGoal').value;
+      };
+      modalSheet.querySelectorAll('[data-ms]').forEach((el) => {
+        el.onclick = () => {
+          syncDraft();
+          const val = el.dataset.ms;
+          const idx = selectedMilestones.indexOf(val);
+          if (idx >= 0) selectedMilestones.splice(idx, 1);
+          else selectedMilestones.push(val);
+          draw();
+        };
+      });
+      document.getElementById('addCustomMsBtn').onclick = () => {
+        syncDraft();
+        const custom = (document.getElementById('customMsInput').value || '').trim();
+        if (!custom) return showToast('请输入里程碑名称');
+        if (selectedMilestones.indexOf(custom) === -1) selectedMilestones.push(custom);
+        draw();
+      };
+      document.getElementById('saveMonthlySummaryBtn').onclick = () => {
+        syncDraft();
+        S.saveMonthlySummary(yearMonth, {
+          month: yearMonth,
+          milestones: selectedMilestones,
+          highlights: highlightsVal.trim(),
+          nextGoal: nextGoalVal.trim()
+        });
+        Sync.pushLocalChanges();
+        closeSheet();
+        renderStats();
+        showToast('月度总结已保存');
+      };
+    }
+
+    draw();
   }
 
   /* ==================== 弹窗：家庭多人实时协作 ==================== */

@@ -65,6 +65,32 @@
     return s + '...';
   }
 
+  function wrapLines(ctx, text, maxWidth, maxLines) {
+    if (!text) return [];
+    const paragraphs = String(text).split(/\r?\n/);
+    const lines = [];
+    for (let p = 0; p < paragraphs.length; p++) {
+      let cur = '';
+      const chars = Array.from(paragraphs[p]);
+      for (let i = 0; i < chars.length; i++) {
+        const test = cur + chars[i];
+        if (ctx.measureText(test).width > maxWidth && cur) {
+          lines.push(cur);
+          cur = chars[i];
+          if (maxLines && lines.length >= maxLines) {
+            lines[lines.length - 1] = truncateText(ctx, lines[lines.length - 1] + '...', maxWidth);
+            return lines;
+          }
+        } else {
+          cur = test;
+        }
+      }
+      if (cur) lines.push(cur);
+      if (maxLines && lines.length >= maxLines) return lines.slice(0, maxLines);
+    }
+    return lines;
+  }
+
   async function generatePosterDataUrl(options) {
     const {
       mode,
@@ -73,7 +99,8 @@
       daysSinceBirth,
       ageDetail,
       periodStats,
-      weightSummary
+      weightSummary,
+      monthlySummary
     } = options;
 
     const W = 750;
@@ -82,7 +109,27 @@
     const rowsHeight = shownRows.length > 0 ? shownRows.length * 56 + 76 : 110;
     const hasChart = mode === 'week';
     const chartSectionH = hasChart ? 260 : 0;
-    const H = 610 + chartSectionH + rowsHeight + 90;
+
+    // 预估月度总结卡片高度
+    const msMilestones = (monthlySummary && monthlySummary.milestones) || [];
+    const msHighlights = (monthlySummary && monthlySummary.highlights) || '';
+    const msNextGoal = (monthlySummary && monthlySummary.nextGoal) || '';
+    const hasMonthlyCard = mode === 'month' && (msMilestones.length > 0 || msHighlights.trim() || msNextGoal.trim());
+    let summaryLines = [];
+    let monthlySectionH = 0;
+    if (hasMonthlyCard) {
+      const measureCanvas = document.createElement('canvas');
+      const mCtx = measureCanvas.getContext('2d');
+      mCtx.font = '22px "PingFang SC", "Noto Sans SC", sans-serif';
+      summaryLines = wrapLines(mCtx, msHighlights.trim(), W - 112, 6);
+      monthlySectionH = 74;
+      if (msMilestones.length) monthlySectionH += 44;
+      if (summaryLines.length) monthlySectionH += summaryLines.length * 34 + 16;
+      if (msNextGoal.trim()) monthlySectionH += 44;
+      monthlySectionH += 26;
+    }
+
+    const H = 610 + chartSectionH + monthlySectionH + rowsHeight + 90;
 
     const dpr = 2;
     const canvas = document.createElement('canvas');
@@ -324,6 +371,43 @@
       });
 
       curY += boxH + 24;
+    }
+
+    // 4.5 月报专属：月度成长总结卡片
+    if (hasMonthlyCard) {
+      const cardH = monthlySectionH - 20;
+      fillRoundRect(ctx, 28, curY, W - 56, cardH, 24, '#FFFDFB', '#F5DFD3', 2);
+      ctx.fillStyle = '#3D312B';
+      ctx.font = 'bold 26px "PingFang SC", "Noto Sans SC", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('📝 本月成长总结', 52, curY + 38);
+
+      let innerY = curY + 72;
+      if (msMilestones.length) {
+        ctx.fillStyle = '#D48806';
+        ctx.font = 'bold 21px "PingFang SC", "Noto Sans SC", sans-serif';
+        const msLine = '🌟 里程碑：' + msMilestones.join(' · ');
+        ctx.fillText(truncateText(ctx, msLine, W - 112), 56, innerY + 8);
+        innerY += 42;
+      }
+
+      if (summaryLines.length) {
+        ctx.fillStyle = '#52443D';
+        ctx.font = '22px "PingFang SC", "Noto Sans SC", sans-serif';
+        summaryLines.forEach((ln) => {
+          ctx.fillText(ln, 56, innerY + 10);
+          innerY += 34;
+        });
+        innerY += 12;
+      }
+
+      if (msNextGoal.trim()) {
+        ctx.fillStyle = '#22926B';
+        ctx.font = 'bold 21px "PingFang SC", "Noto Sans SC", sans-serif';
+        ctx.fillText(truncateText(ctx, '🎯 下月小目标：' + msNextGoal.trim(), W - 112), 56, innerY + 8);
+      }
+
+      curY += monthlySectionH;
     }
 
     // Daily rows

@@ -1026,3 +1026,37 @@ input, textarea, select {
   padding: 12px;
   margin-top: 12px;
 }
+
+/* 月度总结卡片 */
+.monthly-auto-box {
+  background: #FFF9F5;
+  border: 1px solid #F7E5DB;
+  border-radius: 13px;
+  padding: 11px 13px;
+  font-size: 12.5px;
+  color: #6E5E56;
+  line-height: 1.65;
+  margin-bottom: 10px;
+}
+
+.monthly-note-box {
+  background: #FCF9F7;
+  border: 1px solid #F2E4DC;
+  border-radius: 13px;
+  padding: 12px 13px;
+  font-size: 13.5px;
+  color: #3D312B;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.monthly-goal-box {
+  margin-top: 9px;
+  background: #F4FBF8;
+  border: 1px solid #DDF3EA;
+  border-radius: 11px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  color: #2B7A5D;
+}

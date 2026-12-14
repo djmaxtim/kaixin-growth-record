@@ -10,7 +10,8 @@
     MEMBER_ROLE: 'kaixin_app_member_role_v1',
     FAMILY_CODE: 'kaixin_app_family_code_v1',
     LAST_SYNC_AT: 'kaixin_app_last_sync_at_v1',
-    CLOUD_OVERRIDE: 'kaixin_app_cloud_override_v1'
+    CLOUD_OVERRIDE: 'kaixin_app_cloud_override_v1',
+    MONTHLY_SUMMARIES: 'kaixin_app_monthly_summaries_v1'
   };
 
   const WEATHER_OPTIONS = [
@@ -53,6 +54,13 @@
 
   const AVATAR_EMOJIS = ['👶', '👧', '🧒', '🍼', '🐻', '🐰', '🦁', '🐥', '🌟'];
   const ROLE_PRESETS = ['妈妈', '爸爸', '奶奶', '爷爷', '外婆', '外公', '阿姨', '家人'];
+  const VACCINE_DOSES = ['第1剂', '第2剂', '第3剂', '第4剂', '第5剂', '第6剂', '加强针'];
+  const VACCINE_TOTAL_OPTIONS = [1, 2, 3, 4, 5, 6];
+  const MILESTONE_PRESETS = [
+    '会抬头了', '会笑出声', '会追视黑白卡', '会翻身了',
+    '会抓握玩具', '开始独坐', '睡整觉啦', '长出小乳牙',
+    '添加辅食', '会爬行了', '扶站练习', '会叫爸爸妈妈'
+  ];
 
   const VACCINE_SCHEDULE_PRESETS = [
     { name: '乙肝疫苗', dose: '第1剂', ageTip: '出生24小时内' },
@@ -328,6 +336,38 @@
     return list.find((w) => w.date <= upToDateStr) || list[0];
   }
 
+  function getAllMonthlySummaries() {
+    initStorageIfNeeded();
+    return readJSON(KEYS.MONTHLY_SUMMARIES, {});
+  }
+
+  function getMonthlySummary(yearMonth) {
+    const map = getAllMonthlySummaries();
+    const existing = map[yearMonth];
+    if (existing) {
+      return Object.assign(
+        { month: yearMonth, milestones: [], highlights: '', nextGoal: '', updatedAt: 0, updatedBy: '' },
+        existing
+      );
+    }
+    return { month: yearMonth, milestones: [], highlights: '', nextGoal: '', updatedAt: 0, updatedBy: '' };
+  }
+
+  function saveMonthlySummary(yearMonth, data, skipStamp) {
+    const map = getAllMonthlySummaries();
+    const next = Object.assign(
+      { month: yearMonth, milestones: [], highlights: '', nextGoal: '' },
+      data
+    );
+    if (!skipStamp) {
+      next.updatedAt = Date.now();
+      next.updatedBy = getMemberRole();
+    }
+    map[yearMonth] = next;
+    writeJSON(KEYS.MONTHLY_SUMMARIES, map);
+    return next;
+  }
+
   function getSupplementOptions() {
     const custom = readJSON(KEYS.CUSTOM_SUPPLEMENTS, []);
     const merged = [...DEFAULT_SUPPLEMENTS];
@@ -486,6 +526,7 @@
       totalExerciseMin,
       totalCares,
       vaccineCount: periodVaccines.length,
+      periodVaccines,
       days
     };
   }
@@ -610,7 +651,24 @@
       saveWeights(resW.list);
     }
 
-    // 5. 合并自定义补剂类别
+    // 5. 合并月度总结（按月份 LWW）
+    if (remoteData.monthlySummaries && typeof remoteData.monthlySummaries === 'object') {
+      const localM = getAllMonthlySummaries();
+      Object.keys(remoteData.monthlySummaries).forEach((ym) => {
+        const rSum = remoteData.monthlySummaries[ym];
+        if (!rSum) return;
+        const lSum = localM[ym];
+        const lTs = (lSum && Number(lSum.updatedAt)) || 0;
+        const rTs = Number(rSum.updatedAt) || 0;
+        if (!lSum || rTs > lTs) {
+          saveMonthlySummary(ym, rSum, true);
+          changedCount += 1;
+          recordLatest(rSum.updatedBy, rTs);
+        }
+      });
+    }
+
+    // 6. 合并自定义补剂类别
     if (Array.isArray(remoteData.customSupplements)) {
       remoteData.customSupplements.forEach((c) => addCustomSupplement(c));
     }
@@ -626,6 +684,7 @@
       dailyRecords: getDailyMap(),
       vaccines: getRawVaccines(),
       weights: getRawWeights(),
+      monthlySummaries: getAllMonthlySummaries(),
       customSupplements: readJSON(KEYS.CUSTOM_SUPPLEMENTS, [])
     };
   }
@@ -646,6 +705,7 @@
     writeJSON(KEYS.DAILY_MAP, {});
     writeJSON(KEYS.VACCINES, []);
     writeJSON(KEYS.WEIGHTS, []);
+    writeJSON(KEYS.MONTHLY_SUMMARIES, {});
     setFamilyCode('');
     setLastSyncAt('');
   }
@@ -660,6 +720,9 @@
     CARE_PRESETS,
     AVATAR_EMOJIS,
     ROLE_PRESETS,
+    VACCINE_DOSES,
+    VACCINE_TOTAL_OPTIONS,
+    MILESTONE_PRESETS,
     VACCINE_SCHEDULE_PRESETS,
     genId,
     getActiveItems,
@@ -688,6 +751,9 @@
     getWeights,
     saveWeights,
     getLatestWeight,
+    getAllMonthlySummaries,
+    getMonthlySummary,
+    saveMonthlySummary,
     getSupplementOptions,
     addCustomSupplement,
     summarizeDay,
