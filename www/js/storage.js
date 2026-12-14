@@ -7,7 +7,10 @@
     VACCINES: 'kaixin_app_vaccines_v1',
     WEIGHTS: 'kaixin_app_weights_v1',
     CUSTOM_SUPPLEMENTS: 'kaixin_app_custom_supp_v1',
-    MEMBER_ROLE: 'kaixin_app_member_role_v1'
+    MEMBER_ROLE: 'kaixin_app_member_role_v1',
+    FAMILY_CODE: 'kaixin_app_family_code_v1',
+    LAST_SYNC_AT: 'kaixin_app_last_sync_at_v1',
+    CLOUD_OVERRIDE: 'kaixin_app_cloud_override_v1'
   };
 
   const WEATHER_OPTIONS = [
@@ -84,7 +87,37 @@
   }
 
   function genId(prefix) {
-    return `${prefix}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    return `${prefix}_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+  }
+
+  function getActiveItems(list) {
+    return (list || []).filter((item) => item && !item.deleted);
+  }
+
+  function markItemUpdated(item, role, customTs) {
+    const r = role || getMemberRole();
+    const ts = customTs || Date.now();
+    return Object.assign({}, item, {
+      recordedBy: item.recordedBy || r,
+      updatedBy: r,
+      updatedAt: ts,
+      deleted: false
+    });
+  }
+
+  function markItemDeleted(list, id, role, customTs) {
+    const r = role || getMemberRole();
+    const ts = customTs || Date.now();
+    return (list || []).map((item) => {
+      if (item && item.id === id) {
+        return Object.assign({}, item, {
+          deleted: true,
+          updatedAt: ts,
+          updatedBy: r
+        });
+      }
+      return item;
+    });
   }
 
   function createEmptyDailyRecord(dateStr) {
@@ -93,6 +126,8 @@
       weather: '晴',
       mood: '开心活跃',
       temperature: '36.6',
+      statusUpdatedAt: 0,
+      statusUpdatedBy: '',
       feedings: [],
       diapers: [],
       supplements: [],
@@ -103,6 +138,7 @@
   }
 
   function initStorageIfNeeded() {
+    const seedTs = 1700000000000;
     if (!localStorage.getItem(KEYS.PROFILE)) {
       const defaultBirth = dateUtil.shiftDate(dateUtil.getTodayStr(), -99);
       writeJSON(KEYS.PROFILE, {
@@ -113,32 +149,35 @@
         birthHeight: '50',
         bloodType: '未填写',
         avatarUrl: '',
-        avatarEmoji: ''
+        avatarEmoji: '',
+        updatedAt: seedTs,
+        updatedBy: '系统演示'
       });
     }
 
     if (!localStorage.getItem(KEYS.DAILY_MAP)) {
       const today = dateUtil.getTodayStr();
       const sample = createEmptyDailyRecord(today);
+      sample.statusUpdatedAt = seedTs;
       sample.feedings = [
-        { id: genId('feed'), time: '07:30', amount: 120, type: '配方奶', note: '喝得很香', recordedBy: '妈妈' },
-        { id: genId('feed'), time: '11:00', amount: 130, type: '瓶喂母乳', note: '拍嗝顺利', recordedBy: '爸爸' }
+        { id: genId('feed'), time: '07:30', amount: 120, type: '配方奶', note: '喝得很香', recordedBy: '妈妈', updatedBy: '妈妈', updatedAt: seedTs, deleted: false },
+        { id: genId('feed'), time: '11:00', amount: 130, type: '瓶喂母乳', note: '拍嗝顺利', recordedBy: '爸爸', updatedBy: '爸爸', updatedAt: seedTs, deleted: false }
       ];
       sample.diapers = [
-        { id: genId('diaper'), time: '07:15', type: 'pee', note: '尿量正常', recordedBy: '妈妈' },
-        { id: genId('diaper'), time: '10:20', type: 'poop', note: '金黄色软便', recordedBy: '爸爸' }
+        { id: genId('diaper'), time: '07:15', type: 'pee', note: '尿量正常', recordedBy: '妈妈', updatedBy: '妈妈', updatedAt: seedTs, deleted: false },
+        { id: genId('diaper'), time: '10:20', type: 'poop', note: '金黄色软便', recordedBy: '爸爸', updatedBy: '爸爸', updatedAt: seedTs, deleted: false }
       ];
       sample.supplements = [
-        { id: genId('supp'), category: '维生素D3', time: '08:30', dose: '1粒 (400IU)', note: '餐后滴服', recordedBy: '妈妈' }
+        { id: genId('supp'), category: '维生素D3', time: '08:30', dose: '1粒 (400IU)', note: '餐后滴服', recordedBy: '妈妈', updatedBy: '妈妈', updatedAt: seedTs, deleted: false }
       ];
       sample.sleeps = [
-        { id: genId('sleep'), startTime: '09:00', endTime: '10:15', duration: 75, type: '小睡', note: '自主入睡', recordedBy: '妈妈' }
+        { id: genId('sleep'), startTime: '09:00', endTime: '10:15', duration: 75, type: '小睡', note: '自主入睡', recordedBy: '妈妈', updatedBy: '妈妈', updatedAt: seedTs, deleted: false }
       ];
       sample.exercises = [
-        { id: genId('ex'), category: '抬头练习', time: '10:35', duration: 10, note: '抬头很稳，精神好', recordedBy: '爸爸' }
+        { id: genId('ex'), category: '抬头练习', time: '10:35', duration: 10, note: '抬头很稳，精神好', recordedBy: '爸爸', updatedBy: '爸爸', updatedAt: seedTs, deleted: false }
       ];
       sample.cares = [
-        { id: genId('care'), category: '口腔清洁', time: '08:00', note: '温开水纱布擦拭', recordedBy: '妈妈' }
+        { id: genId('care'), category: '口腔清洁', time: '08:00', note: '温开水纱布擦拭', recordedBy: '妈妈', updatedBy: '妈妈', updatedAt: seedTs, deleted: false }
       ];
       writeJSON(KEYS.DAILY_MAP, { [today]: sample });
     }
@@ -147,8 +186,8 @@
       const profile = readJSON(KEYS.PROFILE, {});
       const bd = profile.birthDate || dateUtil.getTodayStr();
       writeJSON(KEYS.VACCINES, [
-        { id: genId('vac'), name: '乙肝疫苗', dose: '第1剂', date: bd, nextDate: dateUtil.shiftDate(bd, 30), location: '出生医院产科', reaction: '无异常' },
-        { id: genId('vac'), name: '卡介苗', dose: '第1剂', date: bd, nextDate: '', location: '出生医院产科', reaction: '左上臂接种，状态良好' }
+        { id: genId('vac'), name: '乙肝疫苗', dose: '第1剂', date: bd, nextDate: dateUtil.shiftDate(bd, 30), location: '出生医院产科', reaction: '无异常', updatedAt: seedTs, updatedBy: '妈妈', deleted: false },
+        { id: genId('vac'), name: '卡介苗', dose: '第1剂', date: bd, nextDate: '', location: '出生医院产科', reaction: '左上臂接种，状态良好', updatedAt: seedTs, updatedBy: '妈妈', deleted: false }
       ]);
     }
 
@@ -159,7 +198,7 @@
       writeJSON(
         KEYS.WEIGHTS,
         !isNaN(bw) && bw > 0
-          ? [{ id: genId('weight'), date: bd, weight: +bw.toFixed(2), note: '出生体重', recordedBy: '妈妈' }]
+          ? [{ id: genId('weight'), date: bd, weight: +bw.toFixed(2), note: '出生体重', recordedBy: '妈妈', updatedBy: '妈妈', updatedAt: seedTs, deleted: false }]
           : []
       );
     }
@@ -170,8 +209,14 @@
     return readJSON(KEYS.PROFILE, {});
   }
 
-  function saveProfile(profile) {
-    writeJSON(KEYS.PROFILE, profile);
+  function saveProfile(profile, skipStamp) {
+    const next = skipStamp
+      ? Object.assign({}, profile)
+      : Object.assign({}, profile, {
+          updatedAt: Date.now(),
+          updatedBy: getMemberRole()
+        });
+    writeJSON(KEYS.PROFILE, next);
   }
 
   function getMemberRole() {
@@ -182,6 +227,51 @@
     const clean = (role || '').trim() || '家人';
     localStorage.setItem(KEYS.MEMBER_ROLE, clean);
     return clean;
+  }
+
+  function getFamilyCode() {
+    return localStorage.getItem(KEYS.FAMILY_CODE) || '';
+  }
+
+  function setFamilyCode(code) {
+    const clean = (code || '').trim().toUpperCase();
+    localStorage.setItem(KEYS.FAMILY_CODE, clean);
+    return clean;
+  }
+
+  function getLastSyncAt() {
+    return localStorage.getItem(KEYS.LAST_SYNC_AT) || '';
+  }
+
+  function setLastSyncAt(str) {
+    localStorage.setItem(KEYS.LAST_SYNC_AT, str || '');
+  }
+
+  function generateFamilyCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = 'KX';
+    for (let i = 0; i < 4; i++) {
+      code += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return code;
+  }
+
+  function getCloudConfig() {
+    const defaults = global.KAIXIN_CLOUD_DEFAULTS || {};
+    const override = readJSON(KEYS.CLOUD_OVERRIDE, {});
+    return {
+      url: (override.url || defaults.url || '').trim().replace(/\/+$/, ''),
+      anonKey: (override.anonKey || defaults.anonKey || '').trim(),
+      tableName: (override.tableName || defaults.tableName || 'kaixin_families').trim()
+    };
+  }
+
+  function setCloudOverrideConfig(cfg) {
+    writeJSON(KEYS.CLOUD_OVERRIDE, {
+      url: (cfg.url || '').trim().replace(/\/+$/, ''),
+      anonKey: (cfg.anonKey || '').trim(),
+      tableName: (cfg.tableName || 'kaixin_families').trim()
+    });
   }
 
   function getDailyMap() {
@@ -202,21 +292,29 @@
     writeJSON(KEYS.DAILY_MAP, map);
   }
 
-  function getVaccines() {
+  function getRawVaccines() {
     initStorageIfNeeded();
     return readJSON(KEYS.VACCINES, []).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }
+
+  function getVaccines() {
+    return getActiveItems(getRawVaccines());
   }
 
   function saveVaccines(list) {
     writeJSON(KEYS.VACCINES, list);
   }
 
-  function getWeights() {
+  function getRawWeights() {
     initStorageIfNeeded();
     return readJSON(KEYS.WEIGHTS, []).sort((a, b) => {
       const cmp = (b.date || '').localeCompare(a.date || '');
       return cmp !== 0 ? cmp : (b.id || '').localeCompare(a.id || '');
     });
+  }
+
+  function getWeights() {
+    return getActiveItems(getRawWeights());
   }
 
   function saveWeights(list) {
@@ -250,12 +348,12 @@
   }
 
   function summarizeDay(record) {
-    const feedings = record.feedings || [];
-    const diapers = record.diapers || [];
-    const sleeps = record.sleeps || [];
-    const supplements = record.supplements || [];
-    const exercises = record.exercises || [];
-    const cares = record.cares || [];
+    const feedings = getActiveItems(record.feedings);
+    const diapers = getActiveItems(record.diapers);
+    const sleeps = getActiveItems(record.sleeps);
+    const supplements = getActiveItems(record.supplements);
+    const exercises = getActiveItems(record.exercises);
+    const cares = getActiveItems(record.cares);
 
     const totalMilk = feedings.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
     let peeCount = 0;
@@ -316,7 +414,7 @@
 
     const startDate = dateItems.length ? dateItems[0].date : '';
     const endDate = dateItems.length ? dateItems[dateItems.length - 1].date : '';
-    const periodVaccines = (vaccines || []).filter(
+    const periodVaccines = getActiveItems(vaccines).filter(
       (v) => v.date && v.date >= startDate && v.date <= endDate
     );
 
@@ -326,7 +424,7 @@
         ? Object.assign(createEmptyDailyRecord(d.date), dailyMap[d.date])
         : createEmptyDailyRecord(d.date);
       const summary = summarizeDay(rec);
-      const hasRecord = exists || summary.hasActivity;
+      const hasRecord = summary.hasActivity || (exists && (rec.statusUpdatedAt || 0) > 0);
 
       if (hasRecord) recordedDays += 1;
       if (summary.totalMilk > maxMilk) maxMilk = summary.totalMilk;
@@ -392,23 +490,71 @@
     };
   }
 
-  function mergeArrayById(localArr, remoteArr, sortFn) {
+  /**
+   * 记录级 LWW (Last-Write-Wins) + 墓碑删除合并
+   * 比较每条记录的 updatedAt，始终保留最新版本；如果远端更新则累加 changedCount。
+   */
+  function mergeArrayLWW(localArr, remoteArr, sortFn) {
     const map = {};
+    let changedCount = 0;
+    let latestBy = '';
+    let latestTs = 0;
+
     (localArr || []).forEach((item) => {
       if (item && item.id) map[item.id] = item;
     });
-    (remoteArr || []).forEach((item) => {
-      if (item && item.id) map[item.id] = Object.assign({}, map[item.id] || {}, item);
+
+    (remoteArr || []).forEach((rItem) => {
+      if (!rItem || !rItem.id) return;
+      const lItem = map[rItem.id];
+      const lTs = (lItem && Number(lItem.updatedAt)) || 0;
+      const rTs = Number(rItem.updatedAt) || 0;
+
+      if (!lItem || rTs > lTs) {
+        map[rItem.id] = Object.assign({}, rItem);
+        changedCount += 1;
+        if (rTs >= latestTs && rItem.updatedBy) {
+          latestTs = rTs;
+          latestBy = rItem.updatedBy;
+        }
+      }
     });
-    const res = Object.keys(map).map((k) => map[k]);
-    if (sortFn) res.sort(sortFn);
-    return res;
+
+    const result = Object.keys(map).map((k) => map[k]);
+    if (sortFn) result.sort(sortFn);
+    return { list: result, changedCount, latestBy, latestTs };
   }
 
-  function mergeBundle(remoteData) {
-    if (!remoteData || typeof remoteData !== 'object') return { addedCount: 0 };
-    let addedCount = 0;
+  function mergeBundle(remoteData, options) {
+    if (!remoteData || typeof remoteData !== 'object') {
+      return { changedCount: 0, addedCount: 0, updatedBy: '' };
+    }
+    const opts = options || {};
+    let changedCount = 0;
+    let latestBy = '';
+    let latestTs = 0;
 
+    const recordLatest = (by, ts) => {
+      if (by && ts >= latestTs) {
+        latestTs = ts;
+        latestBy = by;
+      }
+    };
+
+    // 1. 宝宝档案（比较 updatedAt，或加入家庭时优先采纳远端档案）
+    if (remoteData.profile) {
+      const lp = getProfile();
+      const rp = remoteData.profile;
+      const lTs = Number(lp.updatedAt) || 0;
+      const rTs = Number(rp.updatedAt) || 0;
+      if (opts.preferRemoteProfile || rTs > lTs) {
+        saveProfile(Object.assign({}, lp, rp), true);
+        changedCount += 1;
+        recordLatest(rp.updatedBy, rTs);
+      }
+    }
+
+    // 2. 合并每日记录（含每日状态字段级时间戳 + 6类记录逐条 LWW）
     const localMap = getDailyMap();
     const remoteMap = remoteData.dailyRecords || {};
     const allDates = new Set([...Object.keys(localMap), ...Object.keys(remoteMap)]);
@@ -418,35 +564,58 @@
       const lRec = localMap[dateStr] || createEmptyDailyRecord(dateStr);
       const rRec = remoteMap[dateStr];
       if (!rRec) return;
+
       const merged = Object.assign({}, createEmptyDailyRecord(dateStr), lRec);
-      if (!localMap[dateStr]) {
+      const lStatusTs = Number(lRec.statusUpdatedAt) || 0;
+      const rStatusTs = Number(rRec.statusUpdatedAt) || 0;
+      if (!localMap[dateStr] || rStatusTs > lStatusTs) {
         merged.weather = rRec.weather || merged.weather;
         merged.mood = rRec.mood || merged.mood;
         merged.temperature = rRec.temperature || merged.temperature;
+        merged.statusUpdatedAt = rStatusTs;
+        merged.statusUpdatedBy = rRec.statusUpdatedBy || '';
+        if (rStatusTs > lStatusTs) {
+          changedCount += 1;
+          recordLatest(rRec.statusUpdatedBy, rStatusTs);
+        }
       }
+
       ['feedings', 'diapers', 'supplements', 'sleeps', 'exercises', 'cares'].forEach((field) => {
-        const before = (lRec[field] || []).length;
-        merged[field] = mergeArrayById(lRec[field], rRec[field], timeSort);
-        if (merged[field].length > before) addedCount += merged[field].length - before;
+        const res = mergeArrayLWW(lRec[field], rRec[field], timeSort);
+        merged[field] = res.list;
+        changedCount += res.changedCount;
+        recordLatest(res.latestBy, res.latestTs);
       });
+
       saveDailyRecord(dateStr, merged);
     });
 
+    // 3. 合并疫苗记录
     if (Array.isArray(remoteData.vaccines)) {
-      const lv = getVaccines();
-      const mv = mergeArrayById(lv, remoteData.vaccines, (a, b) => (b.date || '').localeCompare(a.date || ''));
-      if (mv.length > lv.length) addedCount += mv.length - lv.length;
-      saveVaccines(mv);
+      const resV = mergeArrayLWW(getRawVaccines(), remoteData.vaccines, (a, b) =>
+        (b.date || '').localeCompare(a.date || '')
+      );
+      changedCount += resV.changedCount;
+      recordLatest(resV.latestBy, resV.latestTs);
+      saveVaccines(resV.list);
     }
 
+    // 4. 合并体重记录
     if (Array.isArray(remoteData.weights)) {
-      const lw = getWeights();
-      const mw = mergeArrayById(lw, remoteData.weights, (a, b) => (b.date || '').localeCompare(a.date || ''));
-      if (mw.length > lw.length) addedCount += mw.length - lw.length;
-      saveWeights(mw);
+      const resW = mergeArrayLWW(getRawWeights(), remoteData.weights, (a, b) =>
+        (b.date || '').localeCompare(a.date || '')
+      );
+      changedCount += resW.changedCount;
+      recordLatest(resW.latestBy, resW.latestTs);
+      saveWeights(resW.list);
     }
 
-    return { addedCount };
+    // 5. 合并自定义补剂类别
+    if (Array.isArray(remoteData.customSupplements)) {
+      remoteData.customSupplements.forEach((c) => addCustomSupplement(c));
+    }
+
+    return { changedCount, addedCount: changedCount, updatedBy: latestBy };
   }
 
   function exportAllData() {
@@ -455,8 +624,9 @@
       exportedAt: new Date().toISOString(),
       profile: getProfile(),
       dailyRecords: getDailyMap(),
-      vaccines: getVaccines(),
-      weights: getWeights()
+      vaccines: getRawVaccines(),
+      weights: getRawWeights(),
+      customSupplements: readJSON(KEYS.CUSTOM_SUPPLEMENTS, [])
     };
   }
 
@@ -469,11 +639,15 @@
       birthHeight: '',
       bloodType: '未填写',
       avatarUrl: '',
-      avatarEmoji: ''
+      avatarEmoji: '',
+      updatedAt: Date.now(),
+      updatedBy: getMemberRole()
     });
     writeJSON(KEYS.DAILY_MAP, {});
     writeJSON(KEYS.VACCINES, []);
     writeJSON(KEYS.WEIGHTS, []);
+    setFamilyCode('');
+    setLastSyncAt('');
   }
 
   global.KaixinStorage = {
@@ -488,17 +662,29 @@
     ROLE_PRESETS,
     VACCINE_SCHEDULE_PRESETS,
     genId,
+    getActiveItems,
+    markItemUpdated,
+    markItemDeleted,
     initStorageIfNeeded,
     createEmptyDailyRecord,
     getProfile,
     saveProfile,
     getMemberRole,
     setMemberRole,
+    getFamilyCode,
+    setFamilyCode,
+    getLastSyncAt,
+    setLastSyncAt,
+    generateFamilyCode,
+    getCloudConfig,
+    setCloudOverrideConfig,
     getDailyMap,
     getDailyRecord,
     saveDailyRecord,
+    getRawVaccines,
     getVaccines,
     saveVaccines,
+    getRawWeights,
     getWeights,
     saveWeights,
     getLatestWeight,

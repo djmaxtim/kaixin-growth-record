@@ -2,6 +2,7 @@
   const D = window.KaixinDate;
   const S = window.KaixinStorage;
   const P = window.KaixinPoster;
+  const Sync = window.KaixinSync;
 
   S.initStorageIfNeeded();
 
@@ -13,7 +14,8 @@
     weekAnchor: D.getTodayStr(),
     monthAnchor: D.getYearMonthStr(D.getTodayStr()),
     onlyRecorded: true,
-    lastPosterUrl: ''
+    lastPosterUrl: '',
+    pendingRemoteRefresh: false
   };
 
   const mainEl = document.getElementById('mainContent');
@@ -57,7 +59,57 @@
   function closeSheet() {
     modalOverlay.classList.add('hidden');
     modalSheet.innerHTML = '';
+    if (state.pendingRemoteRefresh) {
+      state.pendingRemoteRefresh = false;
+      render();
+    }
   }
+
+  function getSyncBarMeta() {
+    const code = S.getFamilyCode();
+    const role = S.getMemberRole();
+    const st = Sync.getStatus();
+    if (!code) {
+      return { dot: 'offline', text: `本地模式 · 记录人：${role}`, action: '开启家庭实时协作 ›' };
+    }
+    if (st === 'online') {
+      return { dot: 'online', text: `实时同步中 · 家庭码 ${code} · ${role}`, action: '管理 ›' };
+    }
+    if (st === 'syncing') {
+      return { dot: 'syncing', text: `正在同步 · 家庭码 ${code}`, action: '查看 ›' };
+    }
+    if (st === 'connecting') {
+      return { dot: 'connecting', text: `连接云端中 · 家庭码 ${code}`, action: '查看 ›' };
+    }
+    return { dot: 'error', text: `离线/待重试 · 家庭码 ${code}`, action: '重试 ›' };
+  }
+
+  function updateSyncBarDom() {
+    const bar = document.getElementById('syncStatusBar');
+    if (!bar) return;
+    const meta = getSyncBarMeta();
+    bar.innerHTML = `
+      <div class="sync-bar-left">
+        <span class="sync-dot ${meta.dot}"></span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(meta.text)}</span>
+      </div>
+      <span style="flex-shrink:0;margin-left:8px">${esc(meta.action)}</span>
+    `;
+  }
+
+  Sync.subscribe((evt) => {
+    if (evt.type === 'status') {
+      updateSyncBarDom();
+    } else if (evt.type === 'remote_update') {
+      const modalOpen = !modalOverlay.classList.contains('hidden');
+      showToast(`${evt.updatedBy || '家人'}刚刚更新了记录`);
+      if (modalOpen) {
+        state.pendingRemoteRefresh = true;
+      } else {
+        render();
+      }
+    }
+  });
 
   modalOverlay.addEventListener('click', (e) => {
     if (e.target === modalOverlay) closeSheet();
@@ -92,11 +144,17 @@
   function renderDaily() {
     const profile = S.getProfile();
     const record = S.getDailyRecord(state.currentDate);
-    record.sleeps = (record.sleeps || []).map((s) => {
+    const activeFeedings = S.getActiveItems(record.feedings);
+    const activeDiapers = S.getActiveItems(record.diapers);
+    const activeSupplements = S.getActiveItems(record.supplements);
+    const activeSleeps = S.getActiveItems(record.sleeps).map((s) => {
       const mins = s.duration != null ? s.duration : D.calcSleepMinutes(s.startTime, s.endTime);
       return Object.assign({}, s, { duration: mins, durationText: D.formatMinutes(mins) });
     });
+    const activeExercises = S.getActiveItems(record.exercises);
+    const activeCares = S.getActiveItems(record.cares);
     const summary = S.summarizeDay(record);
+    const syncMeta = getSyncBarMeta();
     const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, state.currentDate);
     const ageDetail = D.formatAgeDetail(profile.birthDate, state.currentDate);
     const isToday = state.currentDate === D.getTodayStr();
@@ -135,6 +193,14 @@
             <span class="days-label">出生第</span>
             <div><span class="days-num">${daysSinceBirth}</span><span class="days-unit">天</span></div>
           </div>
+        </div>
+
+        <div class="sync-bar" id="syncStatusBar">
+          <div class="sync-bar-left">
+            <span class="sync-dot ${syncMeta.dot}"></span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(syncMeta.text)}</span>
+          </div>
+          <span style="flex-shrink:0;margin-left:8px">${esc(syncMeta.action)}</span>
         </div>
 
         <div class="date-bar">
@@ -185,72 +251,77 @@
           <div class="summary-tile tile-mint"><span class="tile-val">${summary.supplementCount}项</span><span class="tile-label">今日补剂</span></div>
         </div>
 
-        ${renderDailyCard('🍼', '#FFF0EB', '喝奶记录', `共 ${summary.totalMilk} ml`, 'feeding', '+ 记喝奶', record.feedings, (it) => `
+        ${renderDailyCard('🍼', '#FFF0EB', '喝奶记录', `共 ${summary.totalMilk} ml`, 'feeding', '+ 记喝奶', activeFeedings, (it) => `
           <div class="record-time">${esc(it.time)}</div>
           <div class="record-main" data-edit="feeding" data-id="${it.id}">
             <div class="record-top">
               <span class="record-strong">${it.amount} ml</span>
               <span class="tag tag-peach">${esc(it.type)}</span>
-              ${it.recordedBy ? `<span class="recorder-pill">${esc(it.recordedBy)}记</span>` : ''}
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="feedings" data-id="${it.id}">×</button>
         `)}
 
-        ${renderDailyCard('🧷', '#ECF6FF', '纸尿裤记录', `小便${summary.peeCount} · 大便${summary.poopCount}`, 'diaper', '+ 换尿裤', record.diapers, (it) => `
+        ${renderDailyCard('🧷', '#ECF6FF', '纸尿裤记录', `小便${summary.peeCount} · 大便${summary.poopCount}`, 'diaper', '+ 换尿裤', activeDiapers, (it) => `
           <div class="record-time">${esc(it.time)}</div>
           <div class="record-main" data-edit="diaper" data-id="${it.id}">
             <div class="record-top">
               <span class="tag ${it.type === 'poop' ? 'tag-amber' : it.type === 'both' ? 'tag-pink' : 'tag-blue'}">${it.type === 'poop' ? '💩 大便' : it.type === 'both' ? '🧷 大小便' : '💧 小便'}</span>
-              ${it.recordedBy ? `<span class="recorder-pill">${esc(it.recordedBy)}记</span>` : ''}
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="diapers" data-id="${it.id}">×</button>
         `)}
 
-        ${renderDailyCard('💊', '#E9FAF3', '每日补剂', `已记录 ${summary.supplementCount} 项`, 'supplement', '+ 记补剂', record.supplements, (it) => `
+        ${renderDailyCard('💊', '#E9FAF3', '每日补剂', `已记录 ${summary.supplementCount} 项`, 'supplement', '+ 记补剂', activeSupplements, (it) => `
           <div class="record-time">${esc(it.time)}</div>
           <div class="record-main" data-edit="supplement" data-id="${it.id}">
             <div class="record-top">
               <span class="tag tag-mint">${esc(it.category)}</span>
               ${it.dose ? `<span class="record-sub">${esc(it.dose)}</span>` : ''}
-              ${it.recordedBy ? `<span class="recorder-pill">${esc(it.recordedBy)}记</span>` : ''}
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="supplements" data-id="${it.id}">×</button>
         `)}
 
-        ${renderDailyCard('😴', '#F3F0FF', '睡眠时间', `共 ${summary.totalSleepText}`, 'sleep', '+ 记睡眠', record.sleeps, (it) => `
+        ${renderDailyCard('😴', '#F3F0FF', '睡眠时间', `共 ${summary.totalSleepText}`, 'sleep', '+ 记睡眠', activeSleeps, (it) => `
           <div class="record-time wide">${esc(it.startTime)}-${esc(it.endTime)}</div>
           <div class="record-main" data-edit="sleep" data-id="${it.id}">
             <div class="record-top">
               <span class="record-strong">${esc(it.durationText)}</span>
               <span class="tag tag-purple">${esc(it.type || '小睡')}</span>
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="sleeps" data-id="${it.id}">×</button>
         `)}
 
-        ${renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', `${summary.exerciseCount} 项`, 'exercise', '+ 记早教', record.exercises, (it) => `
+        ${renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', `${summary.exerciseCount} 项`, 'exercise', '+ 记早教', activeExercises, (it) => `
           <div class="record-time">${esc(it.time)}</div>
           <div class="record-main" data-edit="exercise" data-id="${it.id}">
             <div class="record-top">
               <span class="tag tag-amber">${esc(it.category)}</span>
               ${it.duration ? `<span class="record-sub">${it.duration} 分钟</span>` : ''}
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="exercises" data-id="${it.id}">×</button>
         `)}
 
-        ${renderDailyCard('🛁', '#FFF0F5', '当日护理', `${summary.careCount} 项`, 'care', '+ 记护理', record.cares, (it) => `
+        ${renderDailyCard('🛁', '#FFF0F5', '当日护理', `${summary.careCount} 项`, 'care', '+ 记护理', activeCares, (it) => `
           <div class="record-time">${esc(it.time)}</div>
           <div class="record-main" data-edit="care" data-id="${it.id}">
-            <div class="record-top"><span class="tag tag-pink">${esc(it.category)}</span></div>
+            <div class="record-top">
+              <span class="tag tag-pink">${esc(it.category)}</span>
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
+            </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="cares" data-id="${it.id}">×</button>
@@ -319,6 +390,7 @@
 
   function bindDailyEvents() {
     document.getElementById('openProfileBtn').onclick = openProfileModal;
+    document.getElementById('syncStatusBar').onclick = openFamilySyncModal;
     document.getElementById('openStatusBtn').onclick = openStatusModal;
     document.getElementById('prevDayBtn').onclick = () => {
       state.currentDate = D.shiftDate(state.currentDate, -1);
@@ -346,12 +418,13 @@
         const field = btn.dataset.del;
         const id = btn.dataset.id;
         if (field === 'weights') {
-          S.saveWeights(S.getWeights().filter((x) => x.id !== id));
+          S.saveWeights(S.markItemDeleted(S.getRawWeights(), id));
         } else {
           const rec = S.getDailyRecord(state.currentDate);
-          rec[field] = (rec[field] || []).filter((x) => x.id !== id);
+          rec[field] = S.markItemDeleted(rec[field], id);
           S.saveDailyRecord(state.currentDate, rec);
         }
+        Sync.pushLocalChanges();
         renderDaily();
         showToast('已删除');
       };
@@ -444,7 +517,8 @@
     mainEl.querySelectorAll('[data-del-vac]').forEach((btn) => {
       btn.onclick = () => {
         if (!confirm('确定要删除这条疫苗记录吗？')) return;
-        S.saveVaccines(S.getVaccines().filter((x) => x.id !== btn.dataset.delVac));
+        S.saveVaccines(S.markItemDeleted(S.getRawVaccines(), btn.dataset.delVac));
+        Sync.pushLocalChanges();
         renderVaccine();
         showToast('已删除');
       };
@@ -635,9 +709,10 @@
 
         <div class="card">
           <div class="card-header">
-            <div class="card-title-wrap"><div class="card-icon" style="background:#E9FAF3">📦</div><span class="card-title">分享与家人数据合并</span></div>
+            <div class="card-title-wrap"><div class="card-icon" style="background:#E9FAF3">📦</div><span class="card-title">分享与家庭协作</span></div>
           </div>
           <button class="btn-primary" id="genPosterBotBtn">🖼️ 生成${isMonth ? '本月' : '本周'}汇总分享图</button>
+          <button class="btn-secondary" id="openFamilyFromStatsBtn">👨‍👩‍👧 家庭多人实时同步设置</button>
           <button class="btn-secondary" id="copyReportBtn">复制${isMonth ? '本月' : '本周'}文字汇总</button>
           <button class="btn-secondary" id="exportJsonBtn">复制全部数据备份（发给家人合并）</button>
           <button class="btn-secondary" id="openMergeBtn">导入并智能合并家人数据</button>
@@ -691,7 +766,8 @@
     mainEl.querySelectorAll('[data-del-w]').forEach((btn) => {
       btn.onclick = () => {
         if (!confirm('确定要删除这条体重记录吗？')) return;
-        S.saveWeights(S.getWeights().filter((x) => x.id !== btn.dataset.delW));
+        S.saveWeights(S.markItemDeleted(S.getRawWeights(), btn.dataset.delW));
+        Sync.pushLocalChanges();
         renderStats();
         showToast('已删除');
       };
@@ -734,6 +810,7 @@
     };
 
     document.getElementById('openMergeBtn').onclick = openMergeModal;
+    document.getElementById('openFamilyFromStatsBtn').onclick = openFamilySyncModal;
   }
 
   /* 分享图保存与系统原生分享（OPPO Android 原生分享面板） */
@@ -864,12 +941,14 @@
         p.birthHeight = (document.getElementById('pfBH').value || '').trim();
         S.saveProfile(p);
         S.setMemberRole(role);
+        Sync.pushLocalChanges();
         closeSheet();
         render();
         showToast('宝宝档案已保存');
       };
       document.getElementById('resetFreshBtn').onclick = () => {
         if (!confirm('将清空所有演示/历史数据，重新记录你的宝宝，确定吗？')) return;
+        Sync.stopRealtime();
         S.resetToFreshBaby();
         closeSheet();
         render();
@@ -947,7 +1026,10 @@
         rec.weather = weather;
         rec.mood = mood;
         rec.temperature = (document.getElementById('tempInput').value || '36.6').trim();
+        rec.statusUpdatedAt = Date.now();
+        rec.statusUpdatedBy = S.getMemberRole();
         S.saveDailyRecord(state.currentDate, rec);
+        Sync.pushLocalChanges();
         closeSheet();
         renderDaily();
         showToast('已更新当日状态');
@@ -984,11 +1066,18 @@
       document.getElementById('saveBtn').onclick = () => {
         const w = parseFloat(document.getElementById('fWeight').value);
         if (isNaN(w) || w <= 0 || w > 50) return showToast('请输入有效体重');
-        const list = S.getWeights().slice();
-        const item = { id: editId || S.genId('weight'), date: document.getElementById('fDate').value || state.currentDate, weight: +w.toFixed(2), note: document.getElementById('fNote').value.trim(), recordedBy: S.getMemberRole() };
+        const list = S.getRawWeights().slice();
+        const item = S.markItemUpdated({
+          id: editId || S.genId('weight'),
+          date: document.getElementById('fDate').value || state.currentDate,
+          weight: +w.toFixed(2),
+          note: document.getElementById('fNote').value.trim(),
+          recordedBy: (target && target.recordedBy) || S.getMemberRole()
+        });
         const idx = list.findIndex((x) => x.id === editId);
         if (idx >= 0) list[idx] = item; else list.push(item);
         S.saveWeights(list);
+        Sync.pushLocalChanges();
         closeSheet();
         render();
         showToast('已保存体重');
@@ -1122,12 +1211,17 @@
           item = { id: editId || S.genId('care'), category: cat, time: document.getElementById('fTime').value || nowTime, note, recordedBy: role };
         }
 
+        const stamped = S.markItemUpdated(
+          Object.assign({}, item, { recordedBy: (target && target.recordedBy) || role }),
+          role
+        );
         const list = (rec[field] || []).slice();
         const idx = list.findIndex((x) => x.id === editId);
-        if (idx >= 0) list[idx] = item; else list.push(item);
+        if (idx >= 0) list[idx] = stamped; else list.push(stamped);
         list.sort((a, b) => (a.time || a.startTime || '').localeCompare(b.time || b.startTime || ''));
         rec[field] = list;
         S.saveDailyRecord(state.currentDate, rec);
+        Sync.pushLocalChanges();
         closeSheet();
         renderDaily();
         showToast('已保存');
@@ -1163,23 +1257,201 @@
     document.getElementById('saveVacBtn').onclick = () => {
       const name = document.getElementById('vName').value.trim();
       if (!name) return showToast('请输入疫苗名称');
-      const list = S.getVaccines().slice();
-      const item = {
+      const list = S.getRawVaccines().slice();
+      const item = S.markItemUpdated({
         id: editId || S.genId('vac'),
         name,
         dose,
         date: document.getElementById('vDate').value || D.getTodayStr(),
         nextDate: document.getElementById('vNext').value || '',
         location: document.getElementById('vLoc').value.trim(),
-        reaction: document.getElementById('vReact').value.trim()
-      };
+        reaction: document.getElementById('vReact').value.trim(),
+        recordedBy: (target && target.recordedBy) || S.getMemberRole()
+      });
       const idx = list.findIndex((x) => x.id === editId);
       if (idx >= 0) list[idx] = item; else list.push(item);
       S.saveVaccines(list);
+      Sync.pushLocalChanges();
       closeSheet();
       renderVaccine();
       showToast('已保存疫苗记录');
     };
+  }
+
+  /* ==================== 弹窗：家庭多人实时协作 ==================== */
+  function openFamilySyncModal() {
+    let showCloudCfg = !Sync.isConfigured();
+
+    function draw() {
+      const role = S.getMemberRole();
+      const code = S.getFamilyCode();
+      const lastSync = S.getLastSyncAt();
+      const cfg = S.getCloudConfig();
+      const configured = Sync.isConfigured();
+
+      openSheet(`
+        <div class="modal-header">
+          <span class="modal-title">👨‍👩‍👧 家庭多人实时协作</span>
+          <button class="icon-close-btn" id="closeSheetBtn">×</button>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">我的记录人身份（当前：${esc(role)}）</label>
+          <div class="chip-list">
+            ${S.ROLE_PRESETS.map((r) => `<span class="chip ${role === r ? 'active' : ''}" data-frole="${r}">${r}</span>`).join('')}
+          </div>
+        </div>
+
+        ${code ? `
+          <div class="family-code-box">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+              <div>
+                <div style="font-size:11.5px;color:#9B8E87">当前家庭共享码</div>
+                <div class="family-code-num">${esc(code)}</div>
+              </div>
+              <button class="add-btn" id="copyCodeBtn">复制共享码</button>
+            </div>
+            <div style="font-size:11.5px;color:#8C7D75;margin-bottom:10px">
+              状态：${Sync.getStatus() === 'online' ? '🟢 实时推送已连接' : '🟡 同步/重连中'}${lastSync ? ' · 上次同步 ' + esc(lastSync) : ''}
+            </div>
+            <div class="form-row-2">
+              <button class="btn-primary flex-1" id="syncNowBtn">立即同步</button>
+              <button class="btn-soft flex-1" id="leaveFamilyBtn">退出家庭</button>
+            </div>
+          </div>
+        ` : `
+          <div class="form-group">
+            <button class="btn-primary" id="createFamilyBtn">创建家庭并生成 6 位共享码</button>
+          </div>
+          <div class="form-group">
+            <label class="form-label">或输入家人的 6 位共享码加入</label>
+            <div class="form-row-2">
+              <input id="joinCodeInput" class="form-input flex-1" style="text-transform:uppercase;font-weight:700" placeholder="如 KX829A" maxlength="10" />
+              <button class="add-btn" style="height:44px;padding:0 18px" id="joinFamilyBtn">加入家庭</button>
+            </div>
+          </div>
+        `}
+
+        <div class="cloud-cfg-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer" id="toggleCloudCfgBtn">
+            <span style="font-size:13px;font-weight:700;color:#B86B00">☁️ 云端实时数据库配置（${configured ? '已配置' : '未配置'}）</span>
+            <span style="font-size:12px;color:#B86B00">${showCloudCfg ? '收起 ▲' : '展开 ▼'}</span>
+          </div>
+          ${showCloudCfg ? `
+            <div style="font-size:11.5px;color:#8C6D46;margin:8px 0 10px;line-height:1.55">
+              在免费 Supabase 项目执行 <code>supabase-setup.sql</code> 后，将 Project URL 和 anon key 粘贴到下方即可开启多人 1 秒实时同步：
+            </div>
+            <div class="form-group">
+              <label class="form-label">Supabase Project URL</label>
+              <input id="cfgUrlInput" class="form-input" value="${esc(cfg.url)}" placeholder="https://xxxx.supabase.co" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Supabase anon public key</label>
+              <input id="cfgKeyInput" class="form-input" value="${esc(cfg.anonKey)}" placeholder="eyJhbGciOiJIUzI1NiIs..." />
+            </div>
+            <button class="btn-soft" id="saveCloudCfgBtn">测试连接并保存配置</button>
+          ` : ''}
+        </div>
+      `);
+
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      modalSheet.querySelectorAll('[data-frole]').forEach((el) => {
+        el.onclick = () => {
+          S.setMemberRole(el.dataset.frole);
+          draw();
+          updateSyncBarDom();
+          showToast(`记录人已设为「${el.dataset.frole}」`);
+        };
+      });
+
+      document.getElementById('toggleCloudCfgBtn').onclick = () => {
+        showCloudCfg = !showCloudCfg;
+        draw();
+      };
+
+      const saveCfgBtn = document.getElementById('saveCloudCfgBtn');
+      if (saveCfgBtn) {
+        saveCfgBtn.onclick = async () => {
+          const url = document.getElementById('cfgUrlInput').value.trim();
+          const anonKey = document.getElementById('cfgKeyInput').value.trim();
+          S.setCloudOverrideConfig({ url, anonKey, tableName: 'kaixin_families' });
+          showToast('正在测试云端连接...');
+          const res = await Sync.testConnection();
+          showToast(res.message);
+          if (res.ok) {
+            showCloudCfg = false;
+            if (S.getFamilyCode()) Sync.startRealtime(S.getFamilyCode());
+            draw();
+            updateSyncBarDom();
+          }
+        };
+      }
+
+      const createBtn = document.getElementById('createFamilyBtn');
+      if (createBtn) {
+        createBtn.onclick = async () => {
+          if (!Sync.isConfigured()) {
+            showCloudCfg = true;
+            draw();
+            return showToast('请先填写并保存下方云端配置');
+          }
+          showToast('正在创建家庭...');
+          const res = await Sync.createFamily();
+          showToast(res.message);
+          if (res.ok) {
+            draw();
+            updateSyncBarDom();
+          }
+        };
+      }
+
+      const joinBtn = document.getElementById('joinFamilyBtn');
+      if (joinBtn) {
+        joinBtn.onclick = async () => {
+          const jCode = (document.getElementById('joinCodeInput').value || '').trim().toUpperCase();
+          if (!jCode || jCode.length < 4) return showToast('请输入有效的家庭共享码');
+          if (!Sync.isConfigured()) {
+            showCloudCfg = true;
+            draw();
+            return showToast('请先填写并保存下方云端配置');
+          }
+          showToast('正在加入家庭并同步...');
+          const res = await Sync.joinFamily(jCode);
+          showToast(res.message);
+          if (res.ok) {
+            draw();
+            render();
+          }
+        };
+      }
+
+      const copyCodeBtn = document.getElementById('copyCodeBtn');
+      if (copyCodeBtn) copyCodeBtn.onclick = () => copyText(code, `家庭码 ${code} 已复制`);
+
+      const syncNowBtn = document.getElementById('syncNowBtn');
+      if (syncNowBtn) {
+        syncNowBtn.onclick = async () => {
+          showToast('正在同步...');
+          const res = await Sync.syncWithCloud(code, { isJoining: false });
+          showToast(res.message);
+          draw();
+          if (res.changedCount > 0) render();
+        };
+      }
+
+      const leaveBtn = document.getElementById('leaveFamilyBtn');
+      if (leaveBtn) {
+        leaveBtn.onclick = () => {
+          if (!confirm('退出后不会删除手机本地已保存的记录，确定退出家庭实时同步吗？')) return;
+          Sync.leaveFamily();
+          draw();
+          updateSyncBarDom();
+          showToast('已退出家庭同步');
+        };
+      }
+    }
+
+    draw();
   }
 
   /* ==================== 弹窗：导入合并家人数据 ==================== */
@@ -1197,9 +1469,10 @@
       try {
         const parsed = JSON.parse(document.getElementById('mergeInput').value.trim());
         const res = S.mergeBundle(parsed);
+        Sync.pushLocalChanges();
         closeSheet();
         render();
-        showToast(`合并成功，新增 ${res.addedCount} 条记录`);
+        showToast(`合并成功，更新 ${res.changedCount} 条记录`);
       } catch (e) {
         showToast('数据格式不正确，请粘贴完整 JSON');
       }
@@ -1207,4 +1480,5 @@
   }
 
   render();
+  Sync.init();
 })();

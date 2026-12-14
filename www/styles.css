@@ -955,3 +955,74 @@ input, textarea, select {
   z-index: 999;
   white-space: nowrap;
 }
+
+/* 顶部实时协作状态栏 */
+.sync-bar {
+  margin-top: 9px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 6px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sync-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sync-dot.online {
+  background: #5BF2A6;
+  box-shadow: 0 0 0 3px rgba(91, 242, 166, 0.35);
+}
+
+.sync-dot.syncing,
+.sync-dot.connecting {
+  background: #FFD54F;
+}
+
+.sync-dot.error {
+  background: #FF6B6B;
+}
+
+.sync-dot.offline {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.family-code-box {
+  background: #FCF9F7;
+  border: 1px solid #F2E4DC;
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.family-code-num {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  color: var(--peach-dark);
+}
+
+.cloud-cfg-box {
+  background: #FFF9F3;
+  border: 1px solid #FFE6CC;
+  border-radius: 13px;
+  padding: 12px;
+  margin-top: 12px;
+}
