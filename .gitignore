@@ -1,4 +1,6 @@
 node_modules/
 android/
+project.config.json
+project.private.config.json
 .DS_Store
 *.log
