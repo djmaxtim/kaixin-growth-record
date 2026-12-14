@@ -106,24 +106,34 @@
       const pullRes = await callHttpSync({ action: 'pull', familyCode });
 
       if (pullRes.exists && pullRes.payload) {
-        const mergeRes = S.mergeBundle(pullRes.payload, {
-          preferRemoteProfile: !!opts.isJoining
-        });
-
+        let changedCount = 0;
         let finalRev = Number(pullRes.revision) || 1;
         let finalUpdatedAt = Number(pullRes.updatedAt) || Date.now();
+        let updatedBy = pullRes.updatedBy || '家人';
 
-        if (!opts.pullOnly) {
-          const mergedPayload = S.exportAllData();
-          const pushRes = await callHttpSync({
-            action: 'push',
-            familyCode,
-            payload: mergedPayload,
-            updatedBy: S.getMemberRole(),
-            createIfMissing: true
+        if (opts.isJoining) {
+          // 加入已有家庭时，直接以云端家庭数据为准覆盖本机演示数据，避免把新装 App 的演示数据混入家庭组
+          S.replaceAllWithRemote(pullRes.payload);
+          changedCount = 1;
+        } else {
+          const mergeRes = S.mergeBundle(pullRes.payload, {
+            preferRemoteProfile: false
           });
-          finalRev = Number(pushRes.revision) || finalRev + 1;
-          finalUpdatedAt = Number(pushRes.updatedAt) || Date.now();
+          changedCount = mergeRes.changedCount;
+          updatedBy = pullRes.updatedBy || mergeRes.updatedBy || '家人';
+
+          if (!opts.pullOnly) {
+            const mergedPayload = S.exportAllData();
+            const pushRes = await callHttpSync({
+              action: 'push',
+              familyCode,
+              payload: mergedPayload,
+              updatedBy: S.getMemberRole(),
+              createIfMissing: true
+            });
+            finalRev = Number(pushRes.revision) || finalRev + 1;
+            finalUpdatedAt = Number(pushRes.updatedAt) || Date.now();
+          }
         }
 
         state.lastRevision = Math.max(state.lastRevision, finalRev);
@@ -132,18 +142,22 @@
         S.setLastSyncAt(formatSyncTime());
         setStatus('online');
 
-        if (mergeRes.changedCount > 0) {
+        if (changedCount > 0 && !opts.isJoining) {
           emit({
             type: 'remote_update',
-            changedCount: mergeRes.changedCount,
-            updatedBy: pullRes.updatedBy || mergeRes.updatedBy || '家人'
+            changedCount,
+            updatedBy
           });
         }
 
         return {
           ok: true,
-          changedCount: mergeRes.changedCount,
-          message: mergeRes.changedCount > 0 ? `同步成功，更新了 ${mergeRes.changedCount} 项记录` : '已是最新数据'
+          changedCount,
+          message: opts.isJoining
+            ? `已加入家庭 ${familyCode}，云端数据已同步`
+            : changedCount > 0
+              ? `同步成功，更新了 ${changedCount} 项记录`
+              : '已是最新数据'
         };
       }
 

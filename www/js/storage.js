@@ -11,7 +11,8 @@
     FAMILY_CODE: 'kaixin_app_family_code_v1',
     LAST_SYNC_AT: 'kaixin_app_last_sync_at_v1',
     CLOUD_OVERRIDE: 'kaixin_app_cloud_override_v1',
-    MONTHLY_SUMMARIES: 'kaixin_app_monthly_summaries_v1'
+    MONTHLY_SUMMARIES: 'kaixin_app_monthly_summaries_v1',
+    IS_DEMO_STATE: 'kaixin_app_is_demo_v1'
   };
 
   const WEATHER_OPTIONS = [
@@ -147,6 +148,7 @@
 
   function initStorageIfNeeded() {
     const seedTs = 1700000000000;
+    const isFreshInstall = !localStorage.getItem(KEYS.PROFILE) && !localStorage.getItem(KEYS.DAILY_MAP);
     if (!localStorage.getItem(KEYS.PROFILE)) {
       const defaultBirth = dateUtil.shiftDate(dateUtil.getTodayStr(), -99);
       writeJSON(KEYS.PROFILE, {
@@ -210,6 +212,36 @@
           : []
       );
     }
+
+    if (isFreshInstall) {
+      localStorage.setItem(KEYS.IS_DEMO_STATE, '1');
+    }
+  }
+
+  function isDemoState() {
+    return localStorage.getItem(KEYS.IS_DEMO_STATE) === '1';
+  }
+
+  function clearDemoState() {
+    localStorage.setItem(KEYS.IS_DEMO_STATE, '0');
+  }
+
+  function replaceAllWithRemote(remoteData) {
+    if (!remoteData || typeof remoteData !== 'object') return;
+    clearDemoState();
+    if (remoteData.profile) {
+      writeJSON(KEYS.PROFILE, Object.assign({}, remoteData.profile));
+    }
+    writeJSON(KEYS.DAILY_MAP, remoteData.dailyRecords && typeof remoteData.dailyRecords === 'object' ? remoteData.dailyRecords : {});
+    writeJSON(KEYS.VACCINES, Array.isArray(remoteData.vaccines) ? remoteData.vaccines : []);
+    writeJSON(KEYS.WEIGHTS, Array.isArray(remoteData.weights) ? remoteData.weights : []);
+    writeJSON(
+      KEYS.MONTHLY_SUMMARIES,
+      remoteData.monthlySummaries && typeof remoteData.monthlySummaries === 'object' ? remoteData.monthlySummaries : {}
+    );
+    if (Array.isArray(remoteData.customSupplements)) {
+      writeJSON(KEYS.CUSTOM_SUPPLEMENTS, remoteData.customSupplements);
+    }
   }
 
   function getProfile() {
@@ -218,6 +250,7 @@
   }
 
   function saveProfile(profile, skipStamp) {
+    clearDemoState();
     const next = skipStamp
       ? Object.assign({}, profile)
       : Object.assign({}, profile, {
@@ -297,6 +330,7 @@
   }
 
   function saveDailyRecord(dateStr, record) {
+    clearDemoState();
     const map = getDailyMap();
     map[dateStr] = Object.assign({}, record, { date: dateStr });
     writeJSON(KEYS.DAILY_MAP, map);
@@ -312,6 +346,7 @@
   }
 
   function saveVaccines(list) {
+    clearDemoState();
     writeJSON(KEYS.VACCINES, list);
   }
 
@@ -328,6 +363,7 @@
   }
 
   function saveWeights(list) {
+    clearDemoState();
     writeJSON(KEYS.WEIGHTS, list);
   }
 
@@ -692,6 +728,7 @@
   }
 
   function resetToFreshBaby() {
+    clearDemoState();
     writeJSON(KEYS.PROFILE, {
       name: '开心',
       gender: '男宝宝',
@@ -731,6 +768,9 @@
     markItemUpdated,
     markItemDeleted,
     initStorageIfNeeded,
+    isDemoState,
+    clearDemoState,
+    replaceAllWithRemote,
     createEmptyDailyRecord,
     getProfile,
     saveProfile,
