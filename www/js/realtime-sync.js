@@ -51,15 +51,19 @@
     return state.status;
   }
 
+  function isJwtKey(key) {
+    return typeof key === 'string' && key.split('.').length === 3 && key.indexOf('eyJ') === 0;
+  }
+
   function restHeaders(cfg, extra) {
-    return Object.assign(
-      {
-        apikey: cfg.anonKey,
-        Authorization: `Bearer ${cfg.anonKey}`,
-        'Content-Type': 'application/json'
-      },
-      extra || {}
-    );
+    const base = {
+      apikey: cfg.anonKey,
+      'Content-Type': 'application/json'
+    };
+    if (isJwtKey(cfg.anonKey)) {
+      base.Authorization = `Bearer ${cfg.anonKey}`;
+    }
+    return Object.assign(base, extra || {});
   }
 
   async function fetchRemoteRow(code) {
@@ -298,24 +302,27 @@
 
     ws.onopen = () => {
       if (state.ws !== ws) return;
+      const joinPayload = {
+        config: {
+          broadcast: { self: false },
+          presence: { key: '' },
+          postgres_changes: [
+            {
+              event: '*',
+              schema: 'public',
+              table: cfg.tableName,
+              filter: `family_code=eq.${code}`
+            }
+          ]
+        }
+      };
+      if (isJwtKey(cfg.anonKey)) {
+        joinPayload.access_token = cfg.anonKey;
+      }
       const joinMsg = {
         topic,
         event: 'phx_join',
-        payload: {
-          config: {
-            broadcast: { self: false },
-            presence: { key: '' },
-            postgres_changes: [
-              {
-                event: '*',
-                schema: 'public',
-                table: cfg.tableName,
-                filter: `family_code=eq.${code}`
-              }
-            ]
-          },
-          access_token: cfg.anonKey
-        },
+        payload: joinPayload,
         ref: String(state.wsRef++)
       };
       ws.send(JSON.stringify(joinMsg));

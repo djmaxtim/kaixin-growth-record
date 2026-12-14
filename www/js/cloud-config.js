@@ -9,8 +9,8 @@
  */
 (function (global) {
   global.KAIXIN_CLOUD_DEFAULTS = {
-    url: '',       // 例如：https://abcdefghijk.supabase.co
-    anonKey: '',   // 例如：eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+    url: 'https://qjlvwrapqyczqdvaorxn.supabase.co',
+    anonKey: 'sb_publishable_hxA7bJf_gyFAfmPAlYrhCA_zj-KnZib',
     tableName: 'kaixin_families'
   };
 })(window);
