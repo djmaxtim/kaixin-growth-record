@@ -280,6 +280,36 @@
     return `${startTime}-${endTime}`;
   }
 
+  function getElapsedSinceLatest(field) {
+    const today = D.getTodayStr();
+    const yesterday = D.shiftDate(today, -1);
+    const candidates = [];
+    [today, yesterday].forEach((dStr) => {
+      const rec = S.getDailyRecord(dStr);
+      S.getActiveItems(rec[field]).forEach((item) => {
+        if (!item.time) return;
+        const ts = new Date(`${dStr}T${item.time}:00`).getTime();
+        if (!isNaN(ts) && ts <= Date.now() + 60000) {
+          candidates.push(ts);
+        }
+      });
+    });
+    if (!candidates.length) return '';
+    const latestTs = Math.max(...candidates);
+    const mins = Math.max(0, Math.floor((Date.now() - latestTs) / 60000));
+    if (mins < 1) return '刚刚';
+    return D.formatMinutes(mins);
+  }
+
+  function jumpToSection(secId) {
+    const el = document.getElementById(secId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('card-flash');
+    void el.offsetWidth;
+    el.classList.add('card-flash');
+  }
+
   function renderDaily() {
     const profile = S.getProfile();
     const record = S.getDailyRecord(state.currentDate);
@@ -302,6 +332,8 @@
     const activeSleepTimer = S.getActiveSleep();
     const summary = S.summarizeDay(record);
     const syncMeta = getSyncBarMeta();
+    const sinceFeed = isToday ? getElapsedSinceLatest('feedings') : '';
+    const sinceDiaper = isToday ? getElapsedSinceLatest('diapers') : '';
     const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, state.currentDate);
     const ageDetail = D.formatAgeDetail(profile.birthDate, state.currentDate);
     const isToday = state.currentDate === D.getTodayStr();
@@ -403,11 +435,18 @@
         </div>
 
         <div class="summary-strip">
-          <div class="summary-tile tile-peach"><span class="tile-val">${summary.totalMilk}ml</span><span class="tile-label">总奶量(${summary.feedingCount}次)</span></div>
-          <div class="summary-tile tile-blue"><span class="tile-val">${summary.peeCount}/${summary.poopCount}</span><span class="tile-label">小便/大便</span></div>
-          <div class="summary-tile tile-purple"><span class="tile-val">${summary.totalSleepText}</span><span class="tile-label">总睡眠</span></div>
-          <div class="summary-tile tile-mint"><span class="tile-val">${summary.supplementCount}项</span><span class="tile-label">今日补剂</span></div>
+          <div class="summary-tile tile-peach" data-jump-sec="sec-feeding"><span class="tile-val">${summary.totalMilk}ml</span><span class="tile-label">总奶量(${summary.feedingCount}次)</span></div>
+          <div class="summary-tile tile-blue" data-jump-sec="sec-diaper"><span class="tile-val">${summary.peeCount}/${summary.poopCount}</span><span class="tile-label">小便/大便</span></div>
+          <div class="summary-tile tile-purple" data-jump-sec="sec-sleep"><span class="tile-val">${summary.totalSleepText}</span><span class="tile-label">总睡眠</span></div>
+          <div class="summary-tile tile-mint" data-jump-sec="sec-supplement"><span class="tile-val">${summary.supplementCount}项</span><span class="tile-label">今日补剂</span></div>
         </div>
+
+        ${isToday && (sinceFeed || sinceDiaper) ? `
+          <div class="since-strip">
+            <div class="since-pill" data-jump-sec="sec-feeding" id="sinceFeedPill">🍼 距上次喝奶 <b>${sinceFeed || '暂无'}</b></div>
+            <div class="since-pill" data-jump-sec="sec-diaper" id="sinceDiaperPill">🧷 距上次尿裤 <b>${sinceDiaper || '暂无'}</b></div>
+          </div>
+        ` : ''}
 
         ${renderDailyCard('🍼', '#FFF0EB', '喝奶记录', `共 ${summary.totalMilk} ml`, 'feeding', '+ 记喝奶', activeFeedings, (it) => `
           <div class="record-time">${esc(it.time)}</div>
@@ -420,7 +459,7 @@
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="feedings" data-id="${it.id}">×</button>
-        `)}
+        `, false)}
 
         ${renderDailyCard('🧷', '#ECF6FF', '纸尿裤记录', `小便${summary.peeCount} · 大便${summary.poopCount}`, 'diaper', '+ 换尿裤', activeDiapers, (it) => `
           <div class="record-time">${esc(it.time)}</div>
@@ -432,9 +471,9 @@
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="diapers" data-id="${it.id}">×</button>
-        `)}
+        `, false)}
 
-        ${renderDailyCard('💊', '#E9FAF3', '每日补剂', `已记录 ${summary.supplementCount} 项`, 'supplement', '+ 记补剂', activeSupplements, (it) => `
+        ${renderDailyCard('💊', '#E9FAF3', '每日补剂', summary.supplementCount ? `已记录 ${summary.supplementCount} 项` : '暂无记录', 'supplement', '+ 记补剂', activeSupplements, (it) => `
           <div class="record-time">${esc(it.time)}</div>
           <div class="record-main" data-edit="supplement" data-id="${it.id}">
             <div class="record-top">
@@ -445,10 +484,10 @@
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="supplements" data-id="${it.id}">×</button>
-        `)}
+        `, true)}
 
         <!-- 睡眠时间（支持一键开始/结束计时 + 手动填写） -->
-        <div class="card">
+        <div class="card" id="sec-sleep">
           <div class="card-header">
             <div class="card-title-wrap">
               <div class="card-icon" style="background:#F3F0FF">😴</div>
@@ -500,7 +539,7 @@
             `).join('')}</div>`}
         </div>
 
-        ${renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', `${summary.exerciseCount} 项`, 'exercise', '+ 记早教', activeExercises, (it) => `
+        ${renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', summary.exerciseCount ? `${summary.exerciseCount} 项` : '暂无记录', 'exercise', '+ 记早教', activeExercises, (it) => `
           <div class="record-time">${esc(it.time)}</div>
           <div class="record-main" data-edit="exercise" data-id="${it.id}">
             <div class="record-top">
@@ -511,9 +550,9 @@
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="exercises" data-id="${it.id}">×</button>
-        `)}
+        `, true)}
 
-        ${renderDailyCard('🛁', '#FFF0F5', '当日护理', `${summary.careCount} 项`, 'care', '+ 记护理', activeCares, (it) => `
+        ${renderDailyCard('🛁', '#FFF0F5', '当日护理', summary.careCount ? `${summary.careCount} 项` : '暂无记录', 'care', '+ 记护理', activeCares, (it) => `
           <div class="record-time">${esc(it.time)}</div>
           <div class="record-main" data-edit="care" data-id="${it.id}">
             <div class="record-top">
@@ -523,21 +562,19 @@
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
           <button class="record-del" data-del="cares" data-id="${it.id}">×</button>
-        `)}
+        `, true)}
 
         <!-- 每日成长照片（拍照 / 上传） -->
-        <div class="card">
+        <div class="card ${!activePhotos.length ? 'card-compact' : ''}" id="sec-photo">
           <div class="card-header">
             <div class="card-title-wrap">
               <div class="card-icon" style="background:#FFF0EB">📷</div>
               <span class="card-title">每日成长照片</span>
-              <span class="card-subtitle">${activePhotos.length} 张</span>
+              <span class="card-subtitle">${activePhotos.length ? activePhotos.length + ' 张' : '暂无照片'}</span>
             </div>
             <button class="add-btn" id="addPhotoBtn">+ 拍/传照片</button>
           </div>
-          ${!activePhotos.length
-            ? '<div class="empty-tip">拍一张或上传宝宝今天的照片，记录每天的小变化</div>'
-            : `
+          ${activePhotos.length ? `
               <div class="photo-grid">
                 ${activePhotos.map((ph) => `
                   <div class="photo-tile" data-view-photo="${ph.id}">
@@ -546,7 +583,7 @@
                   </div>
                 `).join('')}
               </div>
-            `}
+            ` : ''}
         </div>
 
         <!-- 体重记录（非每日必填） -->
@@ -592,9 +629,10 @@
     bindDailyEvents();
   }
 
-  function renderDailyCard(icon, iconBg, title, sub, type, btnText, list, itemFn) {
+  function renderDailyCard(icon, iconBg, title, sub, type, btnText, list, itemFn, autoCompact) {
+    const compact = !!(autoCompact && !list.length);
     return `
-      <div class="card">
+      <div class="card ${compact ? 'card-compact' : ''}" id="sec-${type}">
         <div class="card-header">
           <div class="card-title-wrap">
             <div class="card-icon" style="background:${iconBg}">${icon}</div>
@@ -603,9 +641,11 @@
           </div>
           <button class="add-btn" data-add="${type}">${btnText}</button>
         </div>
-        ${!list.length
-          ? '<div class="empty-tip">暂无记录，点击右上角添加</div>'
-          : `<div class="record-list">${list.map((it) => `<div class="record-item">${itemFn(it)}</div>`).join('')}</div>`}
+        ${compact
+          ? ''
+          : (!list.length
+            ? '<div class="empty-tip">暂无记录，点击右上角添加</div>'
+            : `<div class="record-list">${list.map((it) => `<div class="record-item">${itemFn(it)}</div>`).join('')}</div>`)}
       </div>
     `;
   }
@@ -614,6 +654,9 @@
     document.getElementById('openProfileBtn').onclick = openProfileModal;
     document.getElementById('syncStatusBar').onclick = openFamilySyncModal;
     document.getElementById('openStatusBtn').onclick = openStatusModal;
+    mainEl.querySelectorAll('[data-jump-sec]').forEach((el) => {
+      el.onclick = () => jumpToSection(el.dataset.jumpSec);
+    });
     const autoWBtn = document.getElementById('autoWeatherQuickBtn');
     if (autoWBtn) {
       autoWBtn.onclick = () => autoUpdateTodayWeather(true, true);
@@ -2905,6 +2948,18 @@
       const mins = Math.max(1, Math.round((Date.now() - activeSleep.startTs) / 60000));
       const prefix = activeSleep.startDate && activeSleep.startDate !== D.getTodayStr() ? '昨 ' : '';
       elapsedEl.textContent = `${prefix}入睡 ${activeSleep.startTime} · 已睡 ${D.formatMinutes(mins)}`;
+    }
+
+    // 实时刷新距上次喝奶/换尿裤间隔
+    const sfEl = document.getElementById('sinceFeedPill');
+    if (sfEl) {
+      const sf = getElapsedSinceLatest('feedings');
+      sfEl.innerHTML = `🍼 距上次喝奶 <b>${sf || '暂无'}</b>`;
+    }
+    const sdEl = document.getElementById('sinceDiaperPill');
+    if (sdEl) {
+      const sd = getElapsedSinceLatest('diapers');
+      sdEl.innerHTML = `🧷 距上次尿裤 <b>${sd || '暂无'}</b>`;
     }
   }
 
