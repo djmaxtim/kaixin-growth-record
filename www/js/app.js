@@ -310,6 +310,15 @@
     el.classList.add('card-flash');
   }
 
+  function formatCompactSleep(totalMinutes) {
+    const mins = Math.max(0, Math.round(totalMinutes || 0));
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h > 0 && m > 0) return `${h}时${m}分`;
+    if (h > 0) return `${h}小时`;
+    return `${m}分`;
+  }
+
   function renderDaily() {
     const profile = S.getProfile();
     const record = S.getDailyRecord(state.currentDate);
@@ -438,7 +447,7 @@
         <div class="summary-strip">
           <div class="summary-tile tile-peach" data-jump-sec="sec-feeding"><span class="tile-val">${summary.totalMilk}ml</span><span class="tile-label">总奶量(${summary.feedingCount}次)</span></div>
           <div class="summary-tile tile-blue" data-jump-sec="sec-diaper"><span class="tile-val">${summary.peeCount}/${summary.poopCount}</span><span class="tile-label">小便/大便</span></div>
-          <div class="summary-tile tile-purple" data-jump-sec="sec-sleep"><span class="tile-val">${summary.totalSleepText}</span><span class="tile-label">总睡眠</span></div>
+          <div class="summary-tile tile-purple" data-jump-sec="sec-sleep"><span class="tile-val">${formatCompactSleep(summary.totalSleepMin)}</span><span class="tile-label">总睡眠</span></div>
           <div class="summary-tile tile-mint" data-jump-sec="sec-supplement"><span class="tile-val">${summary.supplementCount}项</span><span class="tile-label">今日补剂</span></div>
         </div>
 
@@ -857,14 +866,14 @@
 
     mainEl.innerHTML = `
       <div class="container">
-        <div class="banner-green">
-          <div>
-            <div style="font-size:18px;font-weight:800">🩺 宝宝健康档案</div>
-            <div style="font-size:12px;opacity:0.92;margin-top:3px">发烧曲线 · 安全用药间隔 · 就医记录 · 疫苗本</div>
+        <div class="banner-green" style="gap:12px">
+          <div style="min-width:0;flex:1">
+            <div style="font-size:17px;font-weight:800;white-space:nowrap">🩺 宝宝健康档案</div>
+            <div style="font-size:11.5px;opacity:0.92;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">发烧曲线 · 用药间隔 · 就医 · 疫苗</div>
           </div>
-          <div style="text-align:center;background:rgba(255,255,255,0.2);border-radius:12px;padding:7px 12px">
-            <div style="font-size:19px;font-weight:800;line-height:1.1">${latestTemp ? latestTemp.temp + '°C' : vaccines.length + '剂'}</div>
-            <div style="font-size:10px">${latestTemp ? '最新体温' : '已接种疫苗'}</div>
+          <div style="flex-shrink:0;min-width:74px;text-align:center;background:rgba(255,255,255,0.2);border-radius:12px;padding:8px 12px;white-space:nowrap">
+            <div style="font-size:18px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums">${latestTemp ? latestTemp.temp + '°C' : vaccines.length + '剂'}</div>
+            <div style="font-size:10.5px;margin-top:2px;opacity:0.95">${latestTemp ? '最新体温' : '已种疫苗'}</div>
           </div>
         </div>
 
