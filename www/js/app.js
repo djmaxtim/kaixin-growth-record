@@ -332,11 +332,11 @@
     const activeSleepTimer = S.getActiveSleep();
     const summary = S.summarizeDay(record);
     const syncMeta = getSyncBarMeta();
-    const sinceFeed = isToday ? getElapsedSinceLatest('feedings') : '';
-    const sinceDiaper = isToday ? getElapsedSinceLatest('diapers') : '';
     const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, state.currentDate);
     const ageDetail = D.formatAgeDetail(profile.birthDate, state.currentDate);
     const isToday = state.currentDate === D.getTodayStr();
+    const sinceFeed = isToday ? getElapsedSinceLatest('feedings') : '';
+    const sinceDiaper = isToday ? getElapsedSinceLatest('diapers') : '';
     const lunarInfo = L ? L.getLunarInfo(state.currentDate) : { lunarText: '', solarTerm: '' };
     const weatherObj = S.WEATHER_OPTIONS.find((w) => w.label === record.weather)
       || (record.weather === '小雨' ? { label: '小雨', icon: '🌧️' } : S.WEATHER_OPTIONS[0]);
