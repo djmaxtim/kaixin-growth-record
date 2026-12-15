@@ -134,9 +134,12 @@ const server = http.createServer((req, res) => {
         if (result.data && result.data.length > 0) {
           const doc = result.data[0];
           const nextRev = (Number(doc.revision) || 1) + 1;
-          await col.doc(doc._id).update({
+          // 使用 set 整文档替换，避免 update 深度合并遇到 null -> 对象 时报 FailedOperation.Update
+          await col.doc(doc._id).set({
+            familyCode,
             payload,
             revision: nextRev,
+            createdAt: doc.createdAt || now,
             updatedAt: now,
             updatedBy
           });

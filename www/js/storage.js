@@ -324,7 +324,11 @@
   }
 
   function getRawActiveSleep() {
-    return readJSON(KEYS.ACTIVE_SLEEP, null);
+    const raw = readJSON(KEYS.ACTIVE_SLEEP, null);
+    if (!raw || typeof raw !== 'object') {
+      return { active: false, updatedAt: 0, updatedBy: '' };
+    }
+    return raw;
   }
 
   function getActiveSleep() {
