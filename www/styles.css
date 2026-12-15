@@ -1488,3 +1488,136 @@ input, textarea, select {
   z-index: 2;
   line-height: 1;
 }
+
+/* 健康档案：体温曲线与用药间隔提醒 */
+.temp-chart-wrap {
+  background: #FCF9F7;
+  border: 1px solid #F2E4DC;
+  border-radius: 14px;
+  padding: 10px 6px 6px;
+  margin-bottom: 12px;
+  overflow-x: auto;
+}
+
+.temp-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font-size: 11px;
+  color: #8C7D75;
+  margin-top: 4px;
+}
+
+.med-alert-banner {
+  border-radius: 13px;
+  padding: 10px 13px;
+  margin-bottom: 11px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+
+.med-alert-warn {
+  background: #FFF6E5;
+  border: 1px solid #FFE0A6;
+  color: #B86B00;
+}
+
+.med-alert-safe {
+  background: #E9FAF3;
+  border: 1px solid #C8F0DF;
+  color: #22916A;
+}
+
+.clinic-photo-thumb {
+  width: 84px;
+  height: 84px;
+  border-radius: 11px;
+  object-fit: cover;
+  border: 1px solid #EFE4DD;
+  margin-top: 8px;
+  cursor: pointer;
+}
+
+/* 成长时间轴与纪念册 */
+.timeline-list {
+  position: relative;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.timeline-list::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: linear-gradient(180deg, #FFAC91, #F2DFD6);
+  border-radius: 2px;
+}
+
+.timeline-item {
+  position: relative;
+}
+
+.timeline-dot {
+  position: absolute;
+  left: -19px;
+  top: 14px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #FF7452;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 0 0 2px #FFD5C5;
+}
+
+.timeline-dot.dot-milestone { background: #F5A623; box-shadow: 0 0 0 2px #FFE4B5; }
+.timeline-dot.dot-weight { background: #2B9D74; box-shadow: 0 0 0 2px #C8F0DF; }
+.timeline-dot.dot-vaccine { background: #3688E6; box-shadow: 0 0 0 2px #CFE6FF; }
+
+.timeline-card {
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 13px 14px;
+  box-shadow: 0 4px 12px rgba(255, 140, 107, 0.07);
+}
+
+.timeline-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #9B8E87;
+  margin-bottom: 6px;
+  gap: 6px;
+}
+
+.timeline-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #3D312B;
+  margin-bottom: 6px;
+}
+
+.timeline-body {
+  font-size: 13px;
+  color: #5A4B44;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.timeline-photo {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 12px;
+  margin-top: 8px;
+  cursor: pointer;
+  display: block;
+}

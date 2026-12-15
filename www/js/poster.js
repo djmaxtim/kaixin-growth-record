@@ -450,7 +450,169 @@
     return canvas.toDataURL('image/png', 1.0);
   }
 
+  async function generateTimelinePosterDataUrl(options) {
+    const { profile, daysSinceBirth, ageDetail, items } = options;
+    const W = 750;
+    const shown = (items || []).slice(0, 10);
+
+    // 预加载前 10 条里的照片
+    const loadedImgs = await Promise.all(
+      shown.map((it) => (it.imageUrl ? loadImage(it.imageUrl) : Promise.resolve(null)))
+    );
+
+    // 预计算每张时间轴卡片高度
+    const mCanvas = document.createElement('canvas');
+    const mCtx = mCanvas.getContext('2d');
+    mCtx.font = '21px "PingFang SC", "Noto Sans SC", sans-serif';
+
+    const cardLayouts = shown.map((it, idx) => {
+      const lines = it.body ? wrapLines(mCtx, it.body, W - 150, 3) : [];
+      const hasImg = !!loadedImgs[idx];
+      let h = 92;
+      if (it.badges && it.badges.length) h += 34;
+      if (lines.length) h += lines.length * 30 + 8;
+      if (hasImg) h += 240;
+      return { lines, hasImg, h };
+    });
+
+    const totalListH = cardLayouts.reduce((s, c) => s + c.h + 18, 0) || 120;
+    const H = 290 + totalListH + 90;
+
+    const dpr = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    ctx.fillStyle = '#FFFBF7';
+    ctx.fillRect(0, 0, W, H);
+
+    // 顶部头图
+    const headerGrad = ctx.createLinearGradient(0, 0, W, 240);
+    headerGrad.addColorStop(0, '#FF9E80');
+    headerGrad.addColorStop(1, '#FF704D');
+    fillRoundRect(ctx, 28, 28, W - 56, 206, 30, headerGrad);
+
+    const avatarImg = await loadImage(profile.avatarUrl);
+    const avX = 60;
+    const avY = 82;
+    const avS = 96;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(avX + avS / 2, avY + avS / 2, avS / 2, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.fillStyle = profile.gender === '女宝宝' ? '#FFE8F1' : '#E3F3FF';
+    ctx.fill();
+    ctx.clip();
+    if (avatarImg) {
+      const sc = Math.max(avS / avatarImg.width, avS / avatarImg.height);
+      const dw = avatarImg.width * sc;
+      const dh = avatarImg.height * sc;
+      ctx.drawImage(avatarImg, avX + (avS - dw) / 2, avY + (avS - dh) / 2, dw, dh);
+    } else {
+      ctx.font = '44px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#3D312B';
+      ctx.fillText(profile.avatarEmoji || (profile.gender === '女宝宝' ? '👧' : '👶'), avX + avS / 2, avY + avS / 2 + 2);
+    }
+    ctx.restore();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.font = 'bold 24px "PingFang SC", "Noto Sans SC", sans-serif';
+    ctx.fillText('开心成长记录 · 成长纪念册', 178, 92);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 36px "PingFang SC", "Noto Sans SC", sans-serif';
+    ctx.fillText(`${profile.name || '开心'}的成长时间轴`, 178, 138);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.font = '23px "PingFang SC", "Noto Sans SC", sans-serif';
+    ctx.fillText(`出生第 ${daysSinceBirth} 天 · ${ageDetail || ''}`, 178, 182);
+
+    // 竖向时间轴线
+    let curY = 264;
+    if (!shown.length) {
+      ctx.fillStyle = '#B7ABA4';
+      ctx.font = '24px "PingFang SC", "Noto Sans SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('暂无成长时间轴内容', W / 2, curY + 50);
+    } else {
+      ctx.strokeStyle = '#F2D6C9';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(52, curY + 24);
+      ctx.lineTo(52, curY + totalListH - 24);
+      ctx.stroke();
+
+      shown.forEach((it, idx) => {
+        const lay = cardLayouts[idx];
+        const dotColor = it.type === 'milestone' ? '#F5A623' : it.type === 'weight' ? '#2B9D74' : it.type === 'vaccine' ? '#3688E6' : '#FF7452';
+        ctx.fillStyle = dotColor;
+        ctx.beginPath();
+        ctx.arc(52, curY + 28, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        const cx = 80;
+        const cw = W - 108;
+        fillRoundRect(ctx, cx, curY, cw, lay.h, 20, '#FFFFFF', '#F2E4DC', 2);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#9B8E87';
+        ctx.font = '20px "PingFang SC", "Noto Sans SC", sans-serif';
+        ctx.fillText(`${it.date}${it.ageText ? ' · ' + it.ageText : ''}`, cx + 20, curY + 28);
+
+        ctx.fillStyle = '#3D312B';
+        ctx.font = 'bold 25px "PingFang SC", "Noto Sans SC", sans-serif';
+        ctx.fillText(truncateText(ctx, it.title, cw - 40), cx + 20, curY + 62);
+
+        let iy = curY + 90;
+        if (it.badges && it.badges.length) {
+          ctx.fillStyle = dotColor;
+          ctx.font = 'bold 20px "PingFang SC", "Noto Sans SC", sans-serif';
+          ctx.fillText(truncateText(ctx, it.badges.join(' · '), cw - 40), cx + 20, iy + 6);
+          iy += 34;
+        }
+        if (lay.lines.length) {
+          ctx.fillStyle = '#5A4B44';
+          ctx.font = '21px "PingFang SC", "Noto Sans SC", sans-serif';
+          lay.lines.forEach((ln) => {
+            ctx.fillText(ln, cx + 20, iy + 8);
+            iy += 30;
+          });
+          iy += 8;
+        }
+        if (lay.hasImg) {
+          const img = loadedImgs[idx];
+          const iw = cw - 40;
+          const ih = 224;
+          ctx.save();
+          drawRoundRect(ctx, cx + 20, iy, iw, ih, 14);
+          ctx.clip();
+          const sc = Math.max(iw / img.width, ih / img.height);
+          const dw = img.width * sc;
+          const dh = img.height * sc;
+          ctx.drawImage(img, cx + 20 + (iw - dw) / 2, iy + (ih - dh) / 2, dw, dh);
+          ctx.restore();
+        }
+
+        curY += lay.h + 18;
+      });
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#B7ABA4';
+    ctx.font = '22px "PingFang SC", "Noto Sans SC", sans-serif';
+    ctx.fillText('—— 珍藏成长的每一刻 · 开心成长记录 ——', W / 2, H - 36);
+
+    return canvas.toDataURL('image/png', 1.0);
+  }
+
   global.KaixinPoster = {
-    generatePosterDataUrl
+    generatePosterDataUrl,
+    generateTimelinePosterDataUrl
   };
 })(window);

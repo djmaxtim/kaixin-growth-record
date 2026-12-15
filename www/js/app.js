@@ -10,11 +10,13 @@
   S.initStorageIfNeeded();
 
   const state = {
-    tab: 'daily', // 'daily' | 'vaccine' | 'stats'
+    tab: 'daily', // 'daily' | 'health' | 'stats'
     currentDate: D.getTodayStr(),
     lastKnownToday: D.getTodayStr(),
+    healthTab: 'fever', // 'fever' | 'vaccine'
     vaccineTab: 'records', // 'records' | 'presets'
-    statsMode: 'week', // 'week' | 'month'
+    statsMode: 'week', // 'week' | 'month' | 'timeline'
+    timelineFilter: 'all',
     weekAnchor: D.getTodayStr(),
     monthAnchor: D.getYearMonthStr(D.getTodayStr()),
     onlyRecorded: true,
@@ -249,7 +251,7 @@
   /* 渲染入口 */
   function render() {
     if (state.tab === 'daily') renderDaily();
-    else if (state.tab === 'vaccine') renderVaccine();
+    else if (state.tab === 'health' || state.tab === 'vaccine') renderHealth();
     else renderStats();
   }
 
@@ -719,9 +721,92 @@
     });
   }
 
-  /* ==================== 2. 疫苗记录页 ==================== */
-  function renderVaccine() {
+  /* ==================== 2. 健康档案页（发烧与用药 + 疫苗记录） ==================== */
+  function buildTempCurveSvg(logs) {
+    const pts = logs.slice(0, 10).reverse();
+    if (!pts.length) return '';
+    const W = Math.max(320, pts.length * 56 + 44);
+    const H = 176;
+    const padL = 38;
+    const padR = 18;
+    const padT = 22;
+    const padB = 34;
+    const minT = 35.5;
+    const maxT = 40.5;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const toY = (t) => {
+      const clamped = Math.max(minT, Math.min(maxT, Number(t) || 36.6));
+      return padT + ((maxT - clamped) / (maxT - minT)) * plotH;
+    };
+    const toX = (idx) => (pts.length === 1 ? padL + plotW / 2 : padL + (idx / (pts.length - 1)) * plotW);
+
+    const y373 = toY(37.3).toFixed(1);
+    const y385 = toY(38.5).toFixed(1);
+    const polyPts = pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.temp).toFixed(1)}`).join(' ');
+
+    return `
+      <div class="temp-chart-wrap">
+        <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;margin:0 auto">
+          <line x1="${padL}" y1="${y385}" x2="${W - padR}" y2="${y385}" stroke="#FF6B6B" stroke-width="1.2" stroke-dasharray="4,3" />
+          <text x="${padL - 4}" y="${Number(y385) + 3}" text-anchor="end" font-size="9" fill="#E04747">38.5</text>
+          <line x1="${padL}" y1="${y373}" x2="${W - padR}" y2="${y373}" stroke="#F5A623" stroke-width="1.2" stroke-dasharray="4,3" />
+          <text x="${padL - 4}" y="${Number(y373) + 3}" text-anchor="end" font-size="9" fill="#D48806">37.3</text>
+          ${pts.length > 1 ? `<polyline fill="none" stroke="#FF7452" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${polyPts}" />` : ''}
+          ${pts.map((p, i) => {
+            const cx = toX(i).toFixed(1);
+            const cy = toY(p.temp).toFixed(1);
+            const tv = Number(p.temp);
+            const col = tv >= 38.5 ? '#E04747' : tv >= 37.3 ? '#E68A00' : '#2B9D74';
+            return `
+              <circle cx="${cx}" cy="${cy}" r="4.5" fill="${col}" stroke="#FFFFFF" stroke-width="1.5" />
+              <text x="${cx}" y="${Number(cy) - 8}" text-anchor="middle" font-size="10" font-weight="700" fill="${col}">${p.temp}°</text>
+              <text x="${cx}" y="${H - 16}" text-anchor="middle" font-size="9" fill="#8C7D75">${esc((p.time || '').slice(0, 5))}</text>
+              <text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="8.5" fill="#B4A7A0">${esc((p.date || '').slice(5))}</text>
+            `;
+          }).join('')}
+        </svg>
+        <div class="temp-legend">
+          <span><b style="color:#2B9D74">●</b> 正常(&lt;37.3°C)</span>
+          <span><b style="color:#E68A00">●</b> 低热(37.3-38.4°C)</span>
+          <span><b style="color:#E04747">●</b> 高热(≥38.5°C)</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function calcMedIntervalBanner(medLogs) {
+    const latestWithInterval = medLogs.find((m) => Number(m.intervalHours) > 0);
+    if (!latestWithInterval) return '';
+    const dtStr = `${latestWithInterval.date}T${latestWithInterval.time || '00:00'}:00`;
+    const ts = new Date(dtStr).getTime();
+    if (isNaN(ts)) return '';
+    const elapsedMins = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+    const needMins = Number(latestWithInterval.intervalHours) * 60;
+    if (elapsedMins < needMins) {
+      const remain = needMins - elapsedMins;
+      return `
+        <div class="med-alert-banner med-alert-warn">
+          ⚠️ 距上次服用「${esc(latestWithInterval.name)}」（${esc(latestWithInterval.date.slice(5))} ${esc(latestWithInterval.time)}）已过 <b>${D.formatMinutes(elapsedMins)}</b>，建议间隔 ${latestWithInterval.intervalHours} 小时（还需等待 <b>${D.formatMinutes(remain)}</b>，请勿重复喂药）
+        </div>
+      `;
+    }
+    return `
+      <div class="med-alert-banner med-alert-safe">
+        ✅ 距上次服用「${esc(latestWithInterval.name)}」（${esc(latestWithInterval.date.slice(5))} ${esc(latestWithInterval.time)}）已过 ${D.formatMinutes(elapsedMins)}，已满 ${latestWithInterval.intervalHours} 小时安全间隔
+      </div>
+    `;
+  }
+
+  function renderHealth() {
     const vaccines = S.getVaccines();
+    const tempLogs = S.getTempLogs();
+    const medLogs = S.getMedLogs();
+    const symptomLogs = S.getSymptomLogs();
+    const clinicVisits = S.getClinicVisits();
+    const latestTemp = tempLogs[0];
+    const isFever = state.healthTab === 'fever';
+
     const presets = S.VACCINE_SCHEDULE_PRESETS.map((p) =>
       Object.assign({}, p, { done: vaccines.some((v) => v.name === p.name && v.dose === p.dose) })
     );
@@ -730,87 +815,302 @@
       <div class="container">
         <div class="banner-green">
           <div>
-            <div style="font-size:18px;font-weight:800">💉 宝宝疫苗本</div>
-            <div style="font-size:12px;opacity:0.9;margin-top:3px">守护成长的每一次免疫记录</div>
+            <div style="font-size:18px;font-weight:800">🩺 宝宝健康档案</div>
+            <div style="font-size:12px;opacity:0.92;margin-top:3px">发烧曲线 · 安全用药间隔 · 就医记录 · 疫苗本</div>
           </div>
-          <div style="text-align:center;background:rgba(255,255,255,0.2);border-radius:12px;padding:7px 14px">
-            <div style="font-size:21px;font-weight:800;line-height:1.1">${vaccines.length}</div>
-            <div style="font-size:10.5px">已接种剂次</div>
+          <div style="text-align:center;background:rgba(255,255,255,0.2);border-radius:12px;padding:7px 12px">
+            <div style="font-size:19px;font-weight:800;line-height:1.1">${latestTemp ? latestTemp.temp + '°C' : vaccines.length + '剂'}</div>
+            <div style="font-size:10px">${latestTemp ? '最新体温' : '已接种疫苗'}</div>
           </div>
         </div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-          <div class="mode-switch" style="margin:0;width:210px">
-            <button class="mode-tab ${state.vaccineTab === 'records' ? 'active' : ''}" data-vtab="records">已接种记录</button>
-            <button class="mode-tab ${state.vaccineTab === 'presets' ? 'active' : ''}" data-vtab="presets">常见参考</button>
-          </div>
-          <button class="add-btn" id="addVacBtn">+ 记一针</button>
+        <div class="mode-switch" style="margin-bottom:13px">
+          <button class="mode-tab ${isFever ? 'active' : ''}" data-htab="fever">🌡️ 发烧与用药</button>
+          <button class="mode-tab ${!isFever ? 'active' : ''}" data-htab="vaccine">💉 疫苗记录 (${vaccines.length})</button>
         </div>
 
-        ${state.vaccineTab === 'records' ? (
-          !vaccines.length
-            ? '<div class="card"><div class="empty-tip">暂无疫苗记录，点击右上角「+ 记一针」添加</div></div>'
-            : vaccines.map((v) => `
-              <div class="card">
-                <div class="card-header" style="margin-bottom:8px">
-                  <div class="card-title-wrap" data-edit-vac="${v.id}" style="cursor:pointer">
-                    <span class="card-title">${esc(v.name)}</span>
-                    <span class="tag tag-mint">${esc(v.dose || '第1剂')}${v.totalDoses ? ' / 共' + v.totalDoses + '针' : ''}</span>
-                  </div>
-                  <button class="record-del" data-del-vac="${v.id}">×</button>
-                </div>
-                <div style="background:#FCF9F7;border-radius:11px;padding:10px 12px;font-size:12.5px;color:#5A4B44;line-height:1.8" data-edit-vac="${v.id}">
-                  <div>接种日期：<b>${esc(v.date)}</b></div>
-                  ${v.nextDate ? `<div>下次提醒：<b style="color:#FF7452">${esc(v.nextDate)}</b></div>` : ''}
-                  ${v.location ? `<div>接种地点：${esc(v.location)}</div>` : ''}
-                  ${v.reaction ? `<div>反应备注：${esc(v.reaction)}</div>` : ''}
-                </div>
-              </div>
-            `).join('')
-        ) : `
+        ${isFever ? `
+          <!-- 1. 多次体温与退烧曲线 -->
           <div class="card">
-            <div style="font-size:12px;color:#9B8E87;margin-bottom:12px">常见婴幼儿疫苗参考（以社区接种本为准），点击右侧可一键录入：</div>
-            <div class="record-list">
-              ${presets.map((p, idx) => `
-                <div class="record-item" style="justify-content:space-between">
-                  <div>
-                    <div class="record-top"><span class="record-strong" style="font-size:14px">${esc(p.name)}</span><span class="tag tag-blue">${esc(p.dose)}</span></div>
-                    <div class="record-note">参考月龄：${esc(p.ageTip)}</div>
-                  </div>
-                  ${p.done ? '<span class="tag tag-mint">✓ 已记录</span>' : `<button class="add-btn" data-preset-vac="${idx}">+ 记录</button>`}
-                </div>
-              `).join('')}
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <div class="card-icon" style="background:#FFF0EB">🌡️</div>
+                <span class="card-title">体温监测与曲线</span>
+                <span class="card-subtitle">${tempLogs.length} 次</span>
+              </div>
+              <button class="add-btn" id="addTempLogBtn">+ 记体温</button>
             </div>
+
+            ${tempLogs.length ? buildTempCurveSvg(tempLogs) : ''}
+
+            ${!tempLogs.length
+              ? '<div class="empty-tip">宝宝发烧时可一天记录多次体温，自动生成退烧折线图</div>'
+              : `<div class="record-list">${tempLogs.slice(0, 12).map((t) => {
+                const tv = Number(t.temp);
+                const cls = tv >= 38.5 ? 'temp-high' : tv >= 37.3 ? 'temp-warn' : 'temp-normal';
+                return `
+                  <div class="record-item">
+                    <div class="record-time wide"><div>${esc(t.time)}</div><div style="font-size:10px;color:#9B8E87;font-weight:400">${esc(t.date.slice(5))}</div></div>
+                    <div class="record-main" data-edit-temp="${t.id}">
+                      <div class="record-top">
+                        <span class="record-strong ${cls}">${esc(t.temp)}°C</span>
+                        <span class="tag tag-peach">${esc(t.site || '耳温')}</span>
+                        ${(t.updatedBy || t.recordedBy) ? `<span class="recorder-pill">${esc(t.updatedBy || t.recordedBy)}记</span>` : ''}
+                      </div>
+                      ${t.note ? `<div class="record-note">${esc(t.note)}</div>` : ''}
+                    </div>
+                    <button class="record-del" data-del-temp="${t.id}">×</button>
+                  </div>
+                `;
+              }).join('')}</div>`}
           </div>
+
+          <!-- 2. 用药记录与安全间隔 -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <div class="card-icon" style="background:#E9FAF3">💊</div>
+                <span class="card-title">用药与降温记录</span>
+                <span class="card-subtitle">${medLogs.length} 次</span>
+              </div>
+              <button class="add-btn" id="addMedLogBtn">+ 记用药</button>
+            </div>
+
+            ${calcMedIntervalBanner(medLogs)}
+
+            ${!medLogs.length
+              ? '<div class="empty-tip">记录退烧药/降温处理，自动计算距上次用药时间间隔，防止误重复喂药</div>'
+              : `<div class="record-list">${medLogs.slice(0, 12).map((m) => `
+                <div class="record-item">
+                  <div class="record-time wide"><div>${esc(m.time)}</div><div style="font-size:10px;color:#9B8E87;font-weight:400">${esc(m.date.slice(5))}</div></div>
+                  <div class="record-main" data-edit-med="${m.id}">
+                    <div class="record-top">
+                      <span class="tag tag-mint">${esc(m.name)}</span>
+                      ${m.dose ? `<span class="record-sub">${esc(m.dose)}</span>` : ''}
+                      ${Number(m.intervalHours) > 0 ? `<span class="tag tag-amber">间隔${m.intervalHours}h</span>` : ''}
+                      ${(m.updatedBy || m.recordedBy) ? `<span class="recorder-pill">${esc(m.updatedBy || m.recordedBy)}记</span>` : ''}
+                    </div>
+                    ${m.note ? `<div class="record-note">${esc(m.note)}</div>` : ''}
+                  </div>
+                  <button class="record-del" data-del-med="${m.id}">×</button>
+                </div>
+              `).join('')}</div>`}
+          </div>
+
+          <!-- 3. 症状记录 -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <div class="card-icon" style="background:#FFF7E4">🤒</div>
+                <span class="card-title">症状记录</span>
+                <span class="card-subtitle">${symptomLogs.length} 条</span>
+              </div>
+              <button class="add-btn" id="addSymLogBtn">+ 记症状</button>
+            </div>
+
+            ${!symptomLogs.length
+              ? '<div class="empty-tip">记录流鼻涕、咳嗽、呕吐、皮疹等症状，看医生时一目了然</div>'
+              : `<div class="record-list">${symptomLogs.slice(0, 10).map((s) => `
+                <div class="record-item">
+                  <div class="record-time wide"><div>${esc(s.time)}</div><div style="font-size:10px;color:#9B8E87;font-weight:400">${esc(s.date.slice(5))}</div></div>
+                  <div class="record-main" data-edit-sym="${s.id}">
+                    <div class="record-top">
+                      ${(s.symptoms || []).map((tag) => `<span class="tag tag-amber">${esc(tag)}</span>`).join('')}
+                      ${s.severity ? `<span class="tag tag-pink">${esc(s.severity)}</span>` : ''}
+                    </div>
+                    ${s.note ? `<div class="record-note">${esc(s.note)}</div>` : ''}
+                  </div>
+                  <button class="record-del" data-del-sym="${s.id}">×</button>
+                </div>
+              `).join('')}</div>`}
+          </div>
+
+          <!-- 4. 就医与化验单/处方拍照 -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <div class="card-icon" style="background:#ECF6FF">🏥</div>
+                <span class="card-title">就医与病历拍照</span>
+                <span class="card-subtitle">${clinicVisits.length} 次</span>
+              </div>
+              <button class="add-btn" id="addClinicBtn">+ 记就医</button>
+            </div>
+
+            ${!clinicVisits.length
+              ? '<div class="empty-tip">记录医院、诊断结果与医嘱，支持拍摄化验单/处方存档</div>'
+              : `<div class="record-list">${clinicVisits.map((c) => `
+                <div class="record-item" style="align-items:flex-start">
+                  <div class="record-main" data-edit-clinic="${c.id}">
+                    <div class="record-top" style="margin-bottom:4px">
+                      <span class="record-strong" style="font-size:14.5px">${esc(c.date)} · ${esc(c.hospital || '儿科就医')}</span>
+                      ${c.diagnosis ? `<span class="tag tag-blue">${esc(c.diagnosis)}</span>` : ''}
+                    </div>
+                    ${c.advice ? `<div class="record-note" style="color:#5A4B44;white-space:pre-wrap">医嘱：${esc(c.advice)}</div>` : ''}
+                    ${c.photoDataUrl ? `<img src="${esc(c.photoDataUrl)}" class="clinic-photo-thumb" data-view-clinic-photo="${c.id}" alt="病历化验单" />` : ''}
+                  </div>
+                  <button class="record-del" data-del-clinic="${c.id}">×</button>
+                </div>
+              `).join('')}</div>`}
+          </div>
+        ` : `
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+            <div class="mode-switch" style="margin:0;width:210px">
+              <button class="mode-tab ${state.vaccineTab === 'records' ? 'active' : ''}" data-vtab="records">已接种记录</button>
+              <button class="mode-tab ${state.vaccineTab === 'presets' ? 'active' : ''}" data-vtab="presets">常见参考</button>
+            </div>
+            <button class="add-btn" id="addVacBtn">+ 记一针</button>
+          </div>
+
+          ${state.vaccineTab === 'records' ? (
+            !vaccines.length
+              ? '<div class="card"><div class="empty-tip">暂无疫苗记录，点击右上角「+ 记一针」添加</div></div>'
+              : vaccines.map((v) => `
+                <div class="card">
+                  <div class="card-header" style="margin-bottom:8px">
+                    <div class="card-title-wrap" data-edit-vac="${v.id}" style="cursor:pointer">
+                      <span class="card-title">${esc(v.name)}</span>
+                      <span class="tag tag-mint">${esc(v.dose || '第1剂')}${v.totalDoses ? ' / 共' + v.totalDoses + '针' : ''}</span>
+                    </div>
+                    <button class="record-del" data-del-vac="${v.id}">×</button>
+                  </div>
+                  <div style="background:#FCF9F7;border-radius:11px;padding:10px 12px;font-size:12.5px;color:#5A4B44;line-height:1.8" data-edit-vac="${v.id}">
+                    <div>接种日期：<b>${esc(v.date)}</b></div>
+                    ${v.nextDate ? `<div>下次提醒：<b style="color:#FF7452">${esc(v.nextDate)}</b></div>` : ''}
+                    ${v.location ? `<div>接种地点：${esc(v.location)}</div>` : ''}
+                    ${v.reaction ? `<div>反应备注：${esc(v.reaction)}</div>` : ''}
+                  </div>
+                </div>
+              `).join('')
+          ) : `
+            <div class="card">
+              <div style="font-size:12px;color:#9B8E87;margin-bottom:12px">常见婴幼儿疫苗参考（以社区接种本为准），点击右侧可一键录入：</div>
+              <div class="record-list">
+                ${presets.map((p, idx) => `
+                  <div class="record-item" style="justify-content:space-between">
+                    <div>
+                      <div class="record-top"><span class="record-strong" style="font-size:14px">${esc(p.name)}</span><span class="tag tag-blue">${esc(p.dose)}</span></div>
+                      <div class="record-note">参考月龄：${esc(p.ageTip)}</div>
+                    </div>
+                    ${p.done ? '<span class="tag tag-mint">✓ 已记录</span>' : `<button class="add-btn" data-preset-vac="${idx}">+ 记录</button>`}
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `}
         `}
       </div>
     `;
 
-    mainEl.querySelectorAll('[data-vtab]').forEach((b) => {
-      b.onclick = () => { state.vaccineTab = b.dataset.vtab; renderVaccine(); };
+    mainEl.querySelectorAll('[data-htab]').forEach((b) => {
+      b.onclick = () => { state.healthTab = b.dataset.htab; renderHealth(); };
     });
-    document.getElementById('addVacBtn').onclick = () => openVaccineModal(null);
-    mainEl.querySelectorAll('[data-edit-vac]').forEach((el) => {
-      el.onclick = () => {
-        const target = S.getVaccines().find((x) => x.id === el.dataset.editVac);
-        if (target) openVaccineModal(target);
-      };
-    });
-    mainEl.querySelectorAll('[data-preset-vac]').forEach((btn) => {
-      btn.onclick = () => {
-        const p = S.VACCINE_SCHEDULE_PRESETS[Number(btn.dataset.presetVac)];
-        if (p) openVaccineModal({ name: p.name, dose: p.dose, date: D.getTodayStr(), reaction: '无异常' });
-      };
-    });
-    mainEl.querySelectorAll('[data-del-vac]').forEach((btn) => {
-      btn.onclick = () => {
-        if (!confirm('确定要删除这条疫苗记录吗？')) return;
-        S.saveVaccines(S.markItemDeleted(S.getRawVaccines(), btn.dataset.delVac));
-        Sync.pushLocalChanges();
-        renderVaccine();
-        showToast('已删除');
-      };
-    });
+
+    if (isFever) {
+      document.getElementById('addTempLogBtn').onclick = () => openTempLogModal(null);
+      document.getElementById('addMedLogBtn').onclick = () => openMedLogModal(null);
+      document.getElementById('addSymLogBtn').onclick = () => openSymptomModal(null);
+      document.getElementById('addClinicBtn').onclick = () => openClinicModal(null);
+
+      mainEl.querySelectorAll('[data-edit-temp]').forEach((el) => {
+        el.onclick = () => {
+          const t = S.getTempLogs().find((x) => x.id === el.dataset.editTemp);
+          if (t) openTempLogModal(t);
+        };
+      });
+      mainEl.querySelectorAll('[data-del-temp]').forEach((btn) => {
+        btn.onclick = () => {
+          if (!confirm('确定删除这条体温记录吗？')) return;
+          S.saveTempLogs(S.markItemDeleted(S.getRawTempLogs(), btn.dataset.delTemp));
+          Sync.pushLocalChanges();
+          renderHealth();
+          showToast('已删除');
+        };
+      });
+
+      mainEl.querySelectorAll('[data-edit-med]').forEach((el) => {
+        el.onclick = () => {
+          const m = S.getMedLogs().find((x) => x.id === el.dataset.editMed);
+          if (m) openMedLogModal(m);
+        };
+      });
+      mainEl.querySelectorAll('[data-del-med]').forEach((btn) => {
+        btn.onclick = () => {
+          if (!confirm('确定删除这条用药记录吗？')) return;
+          S.saveMedLogs(S.markItemDeleted(S.getRawMedLogs(), btn.dataset.delMed));
+          Sync.pushLocalChanges();
+          renderHealth();
+          showToast('已删除');
+        };
+      });
+
+      mainEl.querySelectorAll('[data-edit-sym]').forEach((el) => {
+        el.onclick = () => {
+          const s = S.getSymptomLogs().find((x) => x.id === el.dataset.editSym);
+          if (s) openSymptomModal(s);
+        };
+      });
+      mainEl.querySelectorAll('[data-del-sym]').forEach((btn) => {
+        btn.onclick = () => {
+          if (!confirm('确定删除这条症状记录吗？')) return;
+          S.saveSymptomLogs(S.markItemDeleted(S.getRawSymptomLogs(), btn.dataset.delSym));
+          Sync.pushLocalChanges();
+          renderHealth();
+          showToast('已删除');
+        };
+      });
+
+      mainEl.querySelectorAll('[data-edit-clinic]').forEach((el) => {
+        el.onclick = (e) => {
+          if (e.target.dataset && e.target.dataset.viewClinicPhoto) return;
+          const c = S.getClinicVisits().find((x) => x.id === el.dataset.editClinic);
+          if (c) openClinicModal(c);
+        };
+      });
+      mainEl.querySelectorAll('[data-view-clinic-photo]').forEach((img) => {
+        img.onclick = (e) => {
+          e.stopPropagation();
+          const c = S.getClinicVisits().find((x) => x.id === img.dataset.viewClinicPhoto);
+          if (c && c.photoDataUrl) {
+            openSimpleImageLightbox(c.photoDataUrl, `${c.date} · ${c.hospital || '病历化验单'}`, c.diagnosis || c.advice || '');
+          }
+        };
+      });
+      mainEl.querySelectorAll('[data-del-clinic]').forEach((btn) => {
+        btn.onclick = () => {
+          if (!confirm('确定删除这条就医记录吗？')) return;
+          S.saveClinicVisits(S.markItemDeleted(S.getRawClinicVisits(), btn.dataset.delClinic));
+          Sync.pushLocalChanges();
+          renderHealth();
+          showToast('已删除');
+        };
+      });
+    } else {
+      mainEl.querySelectorAll('[data-vtab]').forEach((b) => {
+        b.onclick = () => { state.vaccineTab = b.dataset.vtab; renderHealth(); };
+      });
+      document.getElementById('addVacBtn').onclick = () => openVaccineModal(null);
+      mainEl.querySelectorAll('[data-edit-vac]').forEach((el) => {
+        el.onclick = () => {
+          const target = S.getVaccines().find((x) => x.id === el.dataset.editVac);
+          if (target) openVaccineModal(target);
+        };
+      });
+      mainEl.querySelectorAll('[data-preset-vac]').forEach((btn) => {
+        btn.onclick = () => {
+          const p = S.VACCINE_SCHEDULE_PRESETS[Number(btn.dataset.presetVac)];
+          if (p) openVaccineModal({ name: p.name, dose: p.dose, date: D.getTodayStr(), reaction: '无异常' });
+        };
+      });
+      mainEl.querySelectorAll('[data-del-vac]').forEach((btn) => {
+        btn.onclick = () => {
+          if (!confirm('确定要删除这条疫苗记录吗？')) return;
+          S.saveVaccines(S.markItemDeleted(S.getRawVaccines(), btn.dataset.delVac));
+          Sync.pushLocalChanges();
+          renderHealth();
+          showToast('已删除');
+        };
+      });
+    }
   }
 
   /* ==================== 3. 成长汇总页 ==================== */
@@ -849,6 +1149,8 @@
       : '';
 
     const isMonth = state.statsMode === 'month';
+    const isTimeline = state.statsMode === 'timeline';
+    const timelineItems = isTimeline ? S.buildGrowthTimeline(state.timelineFilter) : [];
     const monthlySummary = isMonth ? S.getMonthlySummary(state.monthAnchor) : null;
     const monthVacNames = (ps.periodVaccines || []).map((v) => `${v.name}(${v.dose || '第1剂'})`).join('、');
     const hasWrittenSummary = !!(
@@ -872,10 +1174,12 @@
         </div>
 
         <div class="card" style="padding:12px 13px">
-          <div class="mode-switch">
-            <button class="mode-tab ${!isMonth ? 'active' : ''}" data-smode="week">每周汇总</button>
+          <div class="mode-switch" style="${isTimeline ? 'margin-bottom:0' : ''}">
+            <button class="mode-tab ${state.statsMode === 'week' ? 'active' : ''}" data-smode="week">每周汇总</button>
             <button class="mode-tab ${isMonth ? 'active' : ''}" data-smode="month">每月汇总</button>
+            <button class="mode-tab ${isTimeline ? 'active' : ''}" data-smode="timeline">成长时间轴</button>
           </div>
+          ${!isTimeline ? `
           <div class="period-nav">
             <button class="date-arrow" id="prevPeriodBtn">‹ ${isMonth ? '上个月' : '上一周'}</button>
             <div class="date-center">
@@ -888,7 +1192,58 @@
               <button class="date-arrow" id="nextPeriodBtn">${isMonth ? '下个月' : '下一周'} ›</button>
             </div>
           </div>
+          ` : ''}
         </div>
+
+        ${isTimeline ? `
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <div class="card-icon" style="background:#FFF0EB">🌟</div>
+                <span class="card-title">成长时间轴与纪念册</span>
+                <span class="card-subtitle">${timelineItems.length} 条</span>
+              </div>
+              <button class="share-pill-btn" id="genTimelinePosterBtn">🖼️ 纪念长图</button>
+            </div>
+            <div class="chip-list" style="margin-bottom:14px">
+              ${[
+                ['all', '全部'],
+                ['photo', '📷 照片'],
+                ['milestone', '🌟 里程碑/总结'],
+                ['weight', '⚖️ 体重'],
+                ['vaccine', '💉 疫苗']
+              ].map(([k, lbl]) => `<span class="chip ${state.timelineFilter === k ? 'active' : ''}" data-tfilter="${k}">${lbl}</span>`).join('')}
+            </div>
+
+            ${!timelineItems.length
+              ? '<div class="empty-tip">暂无成长时间轴记录，去首页拍一张成长照片或写一篇月度总结吧</div>'
+              : `
+                <div class="timeline-list">
+                  ${timelineItems.map((it, idx) => {
+                    const li = L ? L.getLunarInfo(it.date) : { lunarText: '' };
+                    const dotCls = it.type === 'milestone' ? 'dot-milestone' : it.type === 'weight' ? 'dot-weight' : it.type === 'vaccine' ? 'dot-vaccine' : '';
+                    return `
+                      <div class="timeline-item">
+                        <div class="timeline-dot ${dotCls}"></div>
+                        <div class="timeline-card">
+                          <div class="timeline-meta">
+                            <span>${esc(it.date)}${li.lunarText ? ' · ' + esc(li.lunarText) : ''}</span>
+                            <span>${it.daysSinceBirth ? '第' + it.daysSinceBirth + '天 · ' : ''}${esc(it.ageText)}</span>
+                          </div>
+                          <div class="timeline-title">${esc(it.title)}</div>
+                          ${it.badges && it.badges.length ? `<div class="chip-list" style="margin-bottom:6px;gap:6px">${it.badges.map((b) => `<span class="tag ${it.type === 'milestone' ? 'tag-amber' : it.type === 'weight' ? 'tag-mint' : 'tag-blue'}">${esc(b)}</span>`).join('')}</div>` : ''}
+                          ${it.body ? `<div class="timeline-body">${esc(it.body)}</div>` : ''}
+                          ${it.nextGoal ? `<div class="monthly-goal-box" style="margin-top:6px">🎯 下月小目标：${esc(it.nextGoal)}</div>` : ''}
+                          ${it.imageUrl ? `<img src="${esc(it.imageUrl)}" class="timeline-photo" data-tl-photo="${idx}" alt="成长照片" />` : ''}
+                          ${it.subtitle ? `<div style="font-size:11px;color:#B4A7A0;margin-top:6px;text-align:right">${esc(it.subtitle)}</div>` : ''}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+          </div>
+        ` : `
 
         <div class="card">
           <div class="card-header">
@@ -1062,6 +1417,7 @@
           <button class="btn-secondary" id="exportJsonBtn">复制全部数据备份（发给家人合并）</button>
           <button class="btn-secondary" id="openMergeBtn">导入并智能合并家人数据</button>
         </div>
+        `}
       </div>
     `;
 
@@ -1070,6 +1426,35 @@
     mainEl.querySelectorAll('[data-smode]').forEach((b) => {
       b.onclick = () => { state.statsMode = b.dataset.smode; renderStats(); };
     });
+
+    if (isTimeline) {
+      mainEl.querySelectorAll('[data-tfilter]').forEach((el) => {
+        el.onclick = () => { state.timelineFilter = el.dataset.tfilter; renderStats(); };
+      });
+      mainEl.querySelectorAll('[data-tl-photo]').forEach((img) => {
+        img.onclick = () => {
+          const it = timelineItems[Number(img.dataset.tlPhoto)];
+          if (it && it.photoObj) openPhotoLightbox(it.photoObj, it.date, renderStats);
+        };
+      });
+      const genTlBtn = document.getElementById('genTimelinePosterBtn');
+      if (genTlBtn) {
+        genTlBtn.onclick = async () => {
+          showToast('正在生成成长纪念长图...');
+          const url = await P.generateTimelinePosterDataUrl({
+            profile,
+            daysSinceBirth,
+            ageDetail: D.formatAgeDetail(profile.birthDate, today),
+            items: timelineItems
+          });
+          state.lastPosterUrl = url;
+          posterTitle.textContent = `${profile.name || '开心'}的成长纪念长图`;
+          posterImg.src = url;
+          posterOverlay.classList.remove('hidden');
+        };
+      }
+      return;
+    }
     document.getElementById('prevPeriodBtn').onclick = () => {
       if (state.statsMode === 'week') state.weekAnchor = D.shiftDate(state.weekAnchor, -7);
       else state.monthAnchor = D.shiftMonth(state.monthAnchor, -1);
@@ -1833,9 +2218,335 @@
       S.saveVaccines(list);
       Sync.pushLocalChanges();
       closeSheet();
-      renderVaccine();
+      renderHealth();
       showToast('已保存疫苗记录');
     };
+  }
+
+  /* ==================== 弹窗：健康档案（多次体温 / 用药 / 症状 / 就医拍照） ==================== */
+  function openSimpleImageLightbox(dataUrl, title, caption) {
+    document.getElementById('lightboxMeta').textContent = title || '照片预览';
+    document.getElementById('lightboxImg').src = dataUrl;
+    document.getElementById('lightboxCaption').textContent = caption || '';
+    document.getElementById('saveLightboxBtn').onclick = () => {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `开心病历记录_${D.getTodayStr()}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast('图片已保存');
+    };
+    const delBtn = document.getElementById('delLightboxBtn');
+    delBtn.style.display = 'none';
+    photoLightbox.classList.remove('hidden');
+    const restore = () => { delBtn.style.display = ''; };
+    document.getElementById('closeLightboxBtn').addEventListener('click', restore, { once: true });
+    photoLightbox.addEventListener('click', (e) => { if (e.target === photoLightbox) restore(); }, { once: true });
+  }
+
+  function openTempLogModal(target) {
+    const editId = target ? target.id : '';
+    let dateVal = target ? target.date : D.getTodayStr();
+    let timeVal = target ? target.time : D.getNowTimeStr();
+    let tempVal = target ? String(target.temp) : '37.5';
+    let siteVal = target ? (target.site || '耳温') : '耳温';
+    let noteVal = target ? (target.note || '') : '';
+
+    function draw() {
+      openSheet(`
+        <div class="modal-header"><span class="modal-title">${editId ? '编辑体温记录' : '新增体温记录'}</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+        <div class="form-row-2">
+          <div class="form-group flex-1"><label class="form-label">测量日期</label><input id="tDate" type="date" class="form-input" value="${esc(dateVal)}" /></div>
+          <div class="form-group flex-1"><label class="form-label">测量时间</label>${renderTimeField('tTime', timeVal)}</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">体温 (°C)</label>
+          <div class="temp-row">
+            <button type="button" class="temp-step" id="tlMinus">-0.1</button>
+            <input id="tlTemp" type="number" step="0.1" class="form-input" style="text-align:center;font-weight:700;font-size:17px" value="${esc(tempVal)}" />
+            <button type="button" class="temp-step" id="tlPlus">+0.1</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">测量部位</label>
+          <div class="chip-list">${S.TEMP_SITES.map((s) => `<span class="chip ${siteVal === s ? 'active' : ''}" data-tsite="${s}">${s}</span>`).join('')}</div>
+        </div>
+        <div class="form-group"><label class="form-label">备注（选填）</label><input id="tlNote" class="form-input" value="${esc(noteVal)}" placeholder="如：睡前测量、物理降温后复测" /></div>
+        <button class="btn-primary" id="saveTempLogBtn">保存体温记录</button>
+      `);
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      bindTimeWheels((_, v) => { timeVal = v; });
+      const step = (d) => {
+        const cur = parseFloat(document.getElementById('tlTemp').value) || 37.5;
+        tempVal = Math.min(42.5, Math.max(34.0, +(cur + d).toFixed(1))).toFixed(1);
+        document.getElementById('tlTemp').value = tempVal;
+      };
+      document.getElementById('tlMinus').onclick = () => step(-0.1);
+      document.getElementById('tlPlus').onclick = () => step(0.1);
+      modalSheet.querySelectorAll('[data-tsite]').forEach((el) => {
+        el.onclick = () => {
+          dateVal = document.getElementById('tDate').value || dateVal;
+          tempVal = document.getElementById('tlTemp').value || tempVal;
+          noteVal = document.getElementById('tlNote').value;
+          siteVal = el.dataset.tsite;
+          draw();
+        };
+      });
+      document.getElementById('saveTempLogBtn').onclick = () => {
+        const tv = parseFloat(document.getElementById('tlTemp').value);
+        if (isNaN(tv) || tv < 34 || tv > 43) return showToast('请输入有效体温');
+        const dStr = document.getElementById('tDate').value || D.getTodayStr();
+        const tStr = document.getElementById('tTime').value || D.getNowTimeStr();
+        const list = S.getRawTempLogs().slice();
+        const item = S.markItemUpdated({
+          id: editId || S.genId('temp'),
+          date: dStr,
+          time: tStr,
+          temp: tv.toFixed(1),
+          site: siteVal,
+          note: document.getElementById('tlNote').value.trim(),
+          recordedBy: (target && target.recordedBy) || S.getMemberRole()
+        });
+        const idx = list.findIndex((x) => x.id === editId);
+        if (idx >= 0) list[idx] = item; else list.push(item);
+        S.saveTempLogs(list);
+
+        // 同步更新当日首页体温显示
+        if (dStr === D.getTodayStr()) {
+          const dayRec = S.getDailyRecord(dStr);
+          dayRec.temperature = tv.toFixed(1);
+          dayRec.statusUpdatedAt = Date.now();
+          dayRec.statusUpdatedBy = S.getMemberRole();
+          S.saveDailyRecord(dStr, dayRec);
+        }
+        Sync.pushLocalChanges();
+        closeSheet();
+        renderHealth();
+        showToast('已保存体温记录');
+      };
+    }
+    draw();
+  }
+
+  function openMedLogModal(target) {
+    const editId = target ? target.id : '';
+    let dateVal = target ? target.date : D.getTodayStr();
+    let timeVal = target ? target.time : D.getNowTimeStr();
+    let nameVal = target ? target.name : S.MED_PRESETS[0].name;
+    let doseVal = target ? (target.dose || '') : '';
+    let intervalVal = target ? (Number(target.intervalHours) || 0) : S.MED_PRESETS[0].interval;
+    let noteVal = target ? (target.note || '') : '';
+
+    function draw() {
+      openSheet(`
+        <div class="modal-header"><span class="modal-title">${editId ? '编辑用药记录' : '新增用药/降温记录'}</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+        <div class="form-group">
+          <label class="form-label">常用药品 / 降温方式</label>
+          <div class="chip-list">${S.MED_PRESETS.map((p) => `<span class="chip ${nameVal === p.name ? 'active' : ''}" data-mname="${esc(p.name)}" data-minterval="${p.interval}">${esc(p.name)}</span>`).join('')}</div>
+          <input id="mName" class="form-input" style="margin-top:8px" value="${esc(nameVal)}" placeholder="或输入自定义药名" />
+        </div>
+        <div class="form-row-2">
+          <div class="form-group flex-1"><label class="form-label">日期</label><input id="mDate" type="date" class="form-input" value="${esc(dateVal)}" /></div>
+          <div class="form-group flex-1"><label class="form-label">用药时间</label>${renderTimeField('mTime', timeVal)}</div>
+        </div>
+        <div class="form-group"><label class="form-label">剂量（选填）</label><input id="mDose" class="form-input" value="${esc(doseVal)}" placeholder="如：2.5ml / 半袋 / 1贴" /></div>
+        <div class="form-group">
+          <label class="form-label">安全间隔提醒（防重复喂药）</label>
+          <div class="chip-list">
+            ${[0, 4, 6, 8].map((h) => `<span class="chip ${intervalVal === h ? 'active' : ''}" data-mint="${h}">${h === 0 ? '不提醒' : h + '小时'}</span>`).join('')}
+          </div>
+        </div>
+        <div class="form-group"><label class="form-label">备注（选填）</label><input id="mNote" class="form-input" value="${esc(noteVal)}" placeholder="如：高烧 38.8°C 服用" /></div>
+        <button class="btn-primary" id="saveMedLogBtn">保存用药记录</button>
+      `);
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      bindTimeWheels((_, v) => { timeVal = v; });
+      const syncDraft = () => {
+        dateVal = document.getElementById('mDate').value || dateVal;
+        nameVal = document.getElementById('mName').value;
+        doseVal = document.getElementById('mDose').value;
+        noteVal = document.getElementById('mNote').value;
+      };
+      modalSheet.querySelectorAll('[data-mname]').forEach((el) => {
+        el.onclick = () => {
+          syncDraft();
+          nameVal = el.dataset.mname;
+          intervalVal = Number(el.dataset.minterval) || 0;
+          draw();
+        };
+      });
+      modalSheet.querySelectorAll('[data-mint]').forEach((el) => {
+        el.onclick = () => { syncDraft(); intervalVal = Number(el.dataset.mint) || 0; draw(); };
+      });
+      document.getElementById('saveMedLogBtn').onclick = () => {
+        syncDraft();
+        if (!nameVal.trim()) return showToast('请输入药品或降温方式');
+        const list = S.getRawMedLogs().slice();
+        const item = S.markItemUpdated({
+          id: editId || S.genId('med'),
+          date: dateVal || D.getTodayStr(),
+          time: document.getElementById('mTime').value || D.getNowTimeStr(),
+          name: nameVal.trim(),
+          dose: doseVal.trim(),
+          intervalHours: intervalVal,
+          note: noteVal.trim(),
+          recordedBy: (target && target.recordedBy) || S.getMemberRole()
+        });
+        const idx = list.findIndex((x) => x.id === editId);
+        if (idx >= 0) list[idx] = item; else list.push(item);
+        S.saveMedLogs(list);
+        Sync.pushLocalChanges();
+        closeSheet();
+        renderHealth();
+        showToast('已保存用药记录');
+      };
+    }
+    draw();
+  }
+
+  function openSymptomModal(target) {
+    const editId = target ? target.id : '';
+    let dateVal = target ? target.date : D.getTodayStr();
+    let timeVal = target ? target.time : D.getNowTimeStr();
+    let selected = target ? (target.symptoms || []).slice() : [];
+    let severity = target ? (target.severity || '轻度') : '轻度';
+    let noteVal = target ? (target.note || '') : '';
+
+    function draw() {
+      openSheet(`
+        <div class="modal-header"><span class="modal-title">${editId ? '编辑症状记录' : '新增症状记录'}</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+        <div class="form-row-2">
+          <div class="form-group flex-1"><label class="form-label">日期</label><input id="sDate" type="date" class="form-input" value="${esc(dateVal)}" /></div>
+          <div class="form-group flex-1"><label class="form-label">时间</label>${renderTimeField('sTime', timeVal)}</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">症状标签（可多选）</label>
+          <div class="chip-list">${S.SYMPTOM_PRESETS.map((s) => `<span class="chip ${selected.indexOf(s) !== -1 ? 'active' : ''}" data-sym="${esc(s)}">${esc(s)}</span>`).join('')}</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">程度</label>
+          <div class="chip-list">${['轻度', '中度', '明显'].map((lv) => `<span class="chip ${severity === lv ? 'active' : ''}" data-sev="${lv}">${lv}</span>`).join('')}</div>
+        </div>
+        <div class="form-group"><label class="form-label">详细描述（选填）</label><input id="sNote" class="form-input" value="${esc(noteVal)}" placeholder="如：夜间咳嗽较多、精神尚可" /></div>
+        <button class="btn-primary" id="saveSymBtn">保存症状记录</button>
+      `);
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      bindTimeWheels((_, v) => { timeVal = v; });
+      const syncDraft = () => {
+        dateVal = document.getElementById('sDate').value || dateVal;
+        noteVal = document.getElementById('sNote').value;
+      };
+      modalSheet.querySelectorAll('[data-sym]').forEach((el) => {
+        el.onclick = () => {
+          syncDraft();
+          const v = el.dataset.sym;
+          const i = selected.indexOf(v);
+          if (i >= 0) selected.splice(i, 1); else selected.push(v);
+          draw();
+        };
+      });
+      modalSheet.querySelectorAll('[data-sev]').forEach((el) => {
+        el.onclick = () => { syncDraft(); severity = el.dataset.sev; draw(); };
+      });
+      document.getElementById('saveSymBtn').onclick = () => {
+        syncDraft();
+        if (!selected.length && !noteVal.trim()) return showToast('请至少选择一项症状或填写描述');
+        const list = S.getRawSymptomLogs().slice();
+        const item = S.markItemUpdated({
+          id: editId || S.genId('sym'),
+          date: dateVal || D.getTodayStr(),
+          time: document.getElementById('sTime').value || D.getNowTimeStr(),
+          symptoms: selected,
+          severity,
+          note: noteVal.trim(),
+          recordedBy: (target && target.recordedBy) || S.getMemberRole()
+        });
+        const idx = list.findIndex((x) => x.id === editId);
+        if (idx >= 0) list[idx] = item; else list.push(item);
+        S.saveSymptomLogs(list);
+        Sync.pushLocalChanges();
+        closeSheet();
+        renderHealth();
+        showToast('已保存症状记录');
+      };
+    }
+    draw();
+  }
+
+  function openClinicModal(target) {
+    const editId = target ? target.id : '';
+    let dateVal = target ? target.date : D.getTodayStr();
+    let hospitalVal = target ? (target.hospital || '') : '';
+    let diagVal = target ? (target.diagnosis || '') : '';
+    let adviceVal = target ? (target.advice || '') : '';
+    let photoUrl = target ? (target.photoDataUrl || '') : '';
+
+    function draw() {
+      openSheet(`
+        <div class="modal-header"><span class="modal-title">${editId ? '编辑就医记录' : '新增就医与病历记录'}</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
+        <div class="form-group"><label class="form-label">就医日期</label><input id="cDate" type="date" class="form-input" value="${esc(dateVal)}" /></div>
+        <div class="form-group"><label class="form-label">医院 / 科室</label><input id="cHosp" class="form-input" value="${esc(hospitalVal)}" placeholder="如：儿童医院 儿科门诊" /></div>
+        <div class="form-group"><label class="form-label">诊断结果</label><input id="cDiag" class="form-input" value="${esc(diagVal)}" placeholder="如：急性上呼吸道感染、幼儿急疹" /></div>
+        <div class="form-group"><label class="form-label">医嘱与注意事项</label><textarea id="cAdvice" class="form-textarea" placeholder="如：多喝水、超过38.5°C服美林，3天后复查">${esc(adviceVal)}</textarea></div>
+        <div class="form-group">
+          <label class="form-label">化验单 / 处方照片（选填）</label>
+          ${photoUrl ? `<img src="${esc(photoUrl)}" class="photo-upload-preview" alt="化验单预览" />` : ''}
+          <div class="form-row-2">
+            <button type="button" class="btn-soft flex-1" id="clinicCamBtn">📷 拍化验单</button>
+            <button type="button" class="btn-soft flex-1" id="clinicAlbBtn">🖼️ 相册上传</button>
+          </div>
+        </div>
+        <button class="btn-primary" id="saveClinicBtn">保存就医记录</button>
+      `);
+      document.getElementById('closeSheetBtn').onclick = closeSheet;
+      const syncDraft = () => {
+        dateVal = document.getElementById('cDate').value || dateVal;
+        hospitalVal = document.getElementById('cHosp').value;
+        diagVal = document.getElementById('cDiag').value;
+        adviceVal = document.getElementById('cAdvice').value;
+      };
+      document.getElementById('clinicCamBtn').onclick = () => { syncDraft(); photoCameraInput.value = ''; photoCameraInput.click(); };
+      document.getElementById('clinicAlbBtn').onclick = () => { syncDraft(); photoAlbumInput.value = ''; photoAlbumInput.click(); };
+      document.getElementById('saveClinicBtn').onclick = () => {
+        syncDraft();
+        if (!hospitalVal.trim() && !diagVal.trim() && !adviceVal.trim() && !photoUrl) {
+          return showToast('请填写就医信息或上传病历照片');
+        }
+        const list = S.getRawClinicVisits().slice();
+        const item = S.markItemUpdated({
+          id: editId || S.genId('clinic'),
+          date: dateVal || D.getTodayStr(),
+          hospital: hospitalVal.trim(),
+          diagnosis: diagVal.trim(),
+          advice: adviceVal.trim(),
+          photoDataUrl: photoUrl,
+          recordedBy: (target && target.recordedBy) || S.getMemberRole()
+        });
+        const idx = list.findIndex((x) => x.id === editId);
+        if (idx >= 0) list[idx] = item; else list.push(item);
+        S.saveClinicVisits(list);
+        Sync.pushLocalChanges();
+        closeSheet();
+        renderHealth();
+        showToast('已保存就医记录');
+      };
+    }
+
+    const onClinicPic = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      showToast('正在压缩病历照片...');
+      try {
+        photoUrl = await compressPhotoFile(file, 900, 0.72);
+        draw();
+      } catch (err) {
+        showToast('照片处理失败，请重试');
+      }
+    };
+    photoCameraInput.onchange = onClinicPic;
+    photoAlbumInput.onchange = onClinicPic;
+    draw();
   }
 
   /* ==================== 弹窗：月度总结编辑 ==================== */

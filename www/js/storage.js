@@ -14,7 +14,11 @@
     MONTHLY_SUMMARIES: 'kaixin_app_monthly_summaries_v1',
     IS_DEMO_STATE: 'kaixin_app_is_demo_v1',
     ACTIVE_SLEEP: 'kaixin_app_active_sleep_v1',
-    WEATHER_CACHE: 'kaixin_app_weather_cache_v1'
+    WEATHER_CACHE: 'kaixin_app_weather_cache_v1',
+    TEMP_LOGS: 'kaixin_app_temp_logs_v1',
+    MED_LOGS: 'kaixin_app_med_logs_v1',
+    SYMPTOM_LOGS: 'kaixin_app_symptom_logs_v1',
+    CLINIC_VISITS: 'kaixin_app_clinic_visits_v1'
   };
 
   const WEATHER_OPTIONS = [
@@ -65,6 +69,22 @@
     '会抬头了', '会笑出声', '会追视黑白卡', '会翻身了',
     '会抓握玩具', '开始独坐', '睡整觉啦', '长出小乳牙',
     '添加辅食', '会爬行了', '扶站练习', '会叫爸爸妈妈'
+  ];
+
+  const TEMP_SITES = ['耳温', '腋温', '额温', '肛温'];
+
+  const MED_PRESETS = [
+    { name: '布洛芬(美林)', interval: 6 },
+    { name: '对乙酰氨基酚(泰诺林)', interval: 4 },
+    { name: '物理降温/退热贴', interval: 0 },
+    { name: '口服补液盐', interval: 0 },
+    { name: '海盐水洗鼻', interval: 0 },
+    { name: '止咳/雾化药', interval: 8 }
+  ];
+
+  const SYMPTOM_PRESETS = [
+    '发烧', '流鼻涕', '鼻塞', '咳嗽', '有痰', '呕吐',
+    '腹泻', '皮疹/红疹', '精神差/嗜睡', '食欲下降', '哭闹不止', '眼屎多'
   ];
 
   const VACCINE_SCHEDULE_PRESETS = [
@@ -253,6 +273,10 @@
     } else {
       localStorage.removeItem(KEYS.ACTIVE_SLEEP);
     }
+    writeJSON(KEYS.TEMP_LOGS, Array.isArray(remoteData.tempLogs) ? remoteData.tempLogs : []);
+    writeJSON(KEYS.MED_LOGS, Array.isArray(remoteData.medLogs) ? remoteData.medLogs : []);
+    writeJSON(KEYS.SYMPTOM_LOGS, Array.isArray(remoteData.symptomLogs) ? remoteData.symptomLogs : []);
+    writeJSON(KEYS.CLINIC_VISITS, Array.isArray(remoteData.clinicVisits) ? remoteData.clinicVisits : []);
   }
 
   function getProfile() {
@@ -454,6 +478,148 @@
     map[yearMonth] = next;
     writeJSON(KEYS.MONTHLY_SUMMARIES, map);
     return next;
+  }
+
+  function dateTimeDescSort(a, b) {
+    const ka = `${a.date || ''} ${a.time || '00:00'}`;
+    const kb = `${b.date || ''} ${b.time || '00:00'}`;
+    const cmp = kb.localeCompare(ka);
+    return cmp !== 0 ? cmp : (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+  }
+
+  function getRawTempLogs() {
+    initStorageIfNeeded();
+    return readJSON(KEYS.TEMP_LOGS, []).sort(dateTimeDescSort);
+  }
+  function getTempLogs() { return getActiveItems(getRawTempLogs()); }
+  function saveTempLogs(list) { clearDemoState(); writeJSON(KEYS.TEMP_LOGS, list); }
+
+  function getRawMedLogs() {
+    initStorageIfNeeded();
+    return readJSON(KEYS.MED_LOGS, []).sort(dateTimeDescSort);
+  }
+  function getMedLogs() { return getActiveItems(getRawMedLogs()); }
+  function saveMedLogs(list) { clearDemoState(); writeJSON(KEYS.MED_LOGS, list); }
+
+  function getRawSymptomLogs() {
+    initStorageIfNeeded();
+    return readJSON(KEYS.SYMPTOM_LOGS, []).sort(dateTimeDescSort);
+  }
+  function getSymptomLogs() { return getActiveItems(getRawSymptomLogs()); }
+  function saveSymptomLogs(list) { clearDemoState(); writeJSON(KEYS.SYMPTOM_LOGS, list); }
+
+  function getRawClinicVisits() {
+    initStorageIfNeeded();
+    return readJSON(KEYS.CLINIC_VISITS, []).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }
+  function getClinicVisits() { return getActiveItems(getRawClinicVisits()); }
+  function saveClinicVisits(list) { clearDemoState(); writeJSON(KEYS.CLINIC_VISITS, list); }
+
+  function buildGrowthTimeline(filterType) {
+    const profile = getProfile();
+    const items = [];
+    const filter = filterType || 'all';
+
+    // 1. 每日成长照片
+    if (filter === 'all' || filter === 'photo') {
+      const dailyMap = getDailyMap();
+      Object.keys(dailyMap).forEach((dateStr) => {
+        const rec = dailyMap[dateStr];
+        getActiveItems(rec && rec.photos).forEach((ph) => {
+          items.push({
+            id: ph.id,
+            type: 'photo',
+            date: dateStr,
+            time: ph.time || '12:00',
+            sortKey: `${dateStr} ${ph.time || '12:00'}`,
+            ageText: profile.birthDate ? dateUtil.formatAgeDetail(profile.birthDate, dateStr) : '',
+            daysSinceBirth: profile.birthDate ? dateUtil.calcDaysSinceBirth(profile.birthDate, dateStr) : 0,
+            title: ph.caption || '记录成长瞬间',
+            subtitle: ph.updatedBy || ph.recordedBy ? `${ph.updatedBy || ph.recordedBy}拍摄` : '',
+            imageUrl: ph.dataUrl,
+            photoObj: ph
+          });
+        });
+      });
+    }
+
+    // 2. 月度总结与里程碑
+    if (filter === 'all' || filter === 'milestone') {
+      const msMap = getAllMonthlySummaries();
+      Object.keys(msMap).forEach((ym) => {
+        const m = msMap[ym];
+        const hasContent =
+          (m.milestones && m.milestones.length) ||
+          (m.highlights && m.highlights.trim()) ||
+          (m.nextGoal && m.nextGoal.trim());
+        if (!hasContent) return;
+        const [y, mo] = ym.split('-').map(Number);
+        const lastDay = new Date(y, mo, 0).getDate();
+        const dateStr = `${ym}-${lastDay < 10 ? '0' + lastDay : lastDay}`;
+        items.push({
+          id: `ms_${ym}`,
+          type: 'milestone',
+          date: dateStr,
+          monthLabel: `${y}年${mo}月`,
+          time: '23:59',
+          sortKey: `${dateStr} 23:59`,
+          ageText: profile.birthDate ? dateUtil.formatAgeDetail(profile.birthDate, dateStr) : '',
+          daysSinceBirth: profile.birthDate ? dateUtil.calcDaysSinceBirth(profile.birthDate, dateStr) : 0,
+          title: `${y}年${mo}月 成长总结`,
+          badges: m.milestones || [],
+          body: m.highlights || '',
+          nextGoal: m.nextGoal || '',
+          subtitle: m.updatedBy ? `${m.updatedBy}总结` : ''
+        });
+      });
+    }
+
+    // 3. 体重记录
+    if (filter === 'all' || filter === 'weight') {
+      const weights = getWeights();
+      weights.forEach((w, idx) => {
+        const prev = weights[idx + 1];
+        let delta = '';
+        if (prev) {
+          const d = +(w.weight - prev.weight).toFixed(2);
+          delta = d > 0 ? `+${d}kg` : d < 0 ? `${d}kg` : '持平';
+        }
+        items.push({
+          id: w.id,
+          type: 'weight',
+          date: w.date,
+          time: '10:00',
+          sortKey: `${w.date} 10:00`,
+          ageText: profile.birthDate ? dateUtil.formatAgeDetail(profile.birthDate, w.date) : '',
+          daysSinceBirth: profile.birthDate ? dateUtil.calcDaysSinceBirth(profile.birthDate, w.date) : 0,
+          title: `体重记录：${w.weight} kg`,
+          badges: delta ? [delta] : [],
+          body: w.note || '',
+          subtitle: w.updatedBy || w.recordedBy ? `${w.updatedBy || w.recordedBy}测量` : ''
+        });
+      });
+    }
+
+    // 4. 疫苗接种
+    if (filter === 'all' || filter === 'vaccine') {
+      getVaccines().forEach((v) => {
+        items.push({
+          id: v.id,
+          type: 'vaccine',
+          date: v.date,
+          time: '09:00',
+          sortKey: `${v.date} 09:00`,
+          ageText: profile.birthDate ? dateUtil.formatAgeDetail(profile.birthDate, v.date) : '',
+          daysSinceBirth: profile.birthDate ? dateUtil.calcDaysSinceBirth(profile.birthDate, v.date) : 0,
+          title: `接种 ${v.name}`,
+          badges: [`${v.dose || '第1剂'}${v.totalDoses ? ' / 共' + v.totalDoses + '针' : ''}`],
+          body: [v.location, v.reaction].filter(Boolean).join(' · '),
+          subtitle: ''
+        });
+      });
+    }
+
+    return items.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
   }
 
   function getSupplementOptions() {
@@ -781,7 +947,33 @@
       }
     }
 
-    // 7. 合并自定义补剂类别
+    // 7. 合并健康档案（多次体温、用药、症状、就医记录）
+    if (Array.isArray(remoteData.tempLogs)) {
+      const rT = mergeArrayLWW(getRawTempLogs(), remoteData.tempLogs, dateTimeDescSort);
+      changedCount += rT.changedCount;
+      recordLatest(rT.latestBy, rT.latestTs);
+      saveTempLogs(rT.list);
+    }
+    if (Array.isArray(remoteData.medLogs)) {
+      const rM = mergeArrayLWW(getRawMedLogs(), remoteData.medLogs, dateTimeDescSort);
+      changedCount += rM.changedCount;
+      recordLatest(rM.latestBy, rM.latestTs);
+      saveMedLogs(rM.list);
+    }
+    if (Array.isArray(remoteData.symptomLogs)) {
+      const rS = mergeArrayLWW(getRawSymptomLogs(), remoteData.symptomLogs, dateTimeDescSort);
+      changedCount += rS.changedCount;
+      recordLatest(rS.latestBy, rS.latestTs);
+      saveSymptomLogs(rS.list);
+    }
+    if (Array.isArray(remoteData.clinicVisits)) {
+      const rC = mergeArrayLWW(getRawClinicVisits(), remoteData.clinicVisits, (a, b) => (b.date || '').localeCompare(a.date || ''));
+      changedCount += rC.changedCount;
+      recordLatest(rC.latestBy, rC.latestTs);
+      saveClinicVisits(rC.list);
+    }
+
+    // 8. 合并自定义补剂类别
     if (Array.isArray(remoteData.customSupplements)) {
       remoteData.customSupplements.forEach((c) => addCustomSupplement(c));
     }
@@ -799,6 +991,10 @@
       weights: getRawWeights(),
       monthlySummaries: getAllMonthlySummaries(),
       activeSleepState: getRawActiveSleep(),
+      tempLogs: getRawTempLogs(),
+      medLogs: getRawMedLogs(),
+      symptomLogs: getRawSymptomLogs(),
+      clinicVisits: getRawClinicVisits(),
       customSupplements: readJSON(KEYS.CUSTOM_SUPPLEMENTS, [])
     };
   }
@@ -821,6 +1017,10 @@
     writeJSON(KEYS.VACCINES, []);
     writeJSON(KEYS.WEIGHTS, []);
     writeJSON(KEYS.MONTHLY_SUMMARIES, {});
+    writeJSON(KEYS.TEMP_LOGS, []);
+    writeJSON(KEYS.MED_LOGS, []);
+    writeJSON(KEYS.SYMPTOM_LOGS, []);
+    writeJSON(KEYS.CLINIC_VISITS, []);
     setFamilyCode('');
     setLastSyncAt('');
   }
@@ -838,6 +1038,9 @@
     VACCINE_DOSES,
     VACCINE_TOTAL_OPTIONS,
     MILESTONE_PRESETS,
+    TEMP_SITES,
+    MED_PRESETS,
+    SYMPTOM_PRESETS,
     VACCINE_SCHEDULE_PRESETS,
     genId,
     getActiveItems,
@@ -876,6 +1079,19 @@
     getAllMonthlySummaries,
     getMonthlySummary,
     saveMonthlySummary,
+    getRawTempLogs,
+    getTempLogs,
+    saveTempLogs,
+    getRawMedLogs,
+    getMedLogs,
+    saveMedLogs,
+    getRawSymptomLogs,
+    getSymptomLogs,
+    saveSymptomLogs,
+    getRawClinicVisits,
+    getClinicVisits,
+    saveClinicVisits,
+    buildGrowthTimeline,
     getSupplementOptions,
     addCustomSupplement,
     summarizeDay,
