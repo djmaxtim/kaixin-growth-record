@@ -137,6 +137,7 @@
     return {
       date: dateStr,
       weather: '晴',
+      weatherTemp: '',
       mood: '开心活跃',
       temperature: '36.6',
       statusUpdatedAt: 0,
@@ -586,6 +587,7 @@
         weekday: dateUtil.getWeekdayLabel(d.date),
         hasRecord,
         weather: rec.weather || '晴',
+        weatherTemp: rec.weatherTemp || '',
         mood: rec.mood || '开心活跃',
         temperature: rec.temperature || '36.6',
         summary,
@@ -709,6 +711,7 @@
       const rStatusTs = Number(rRec.statusUpdatedAt) || 0;
       if (!localMap[dateStr] || rStatusTs > lStatusTs) {
         merged.weather = rRec.weather || merged.weather;
+        merged.weatherTemp = rRec.weatherTemp != null ? rRec.weatherTemp : merged.weatherTemp;
         merged.mood = rRec.mood || merged.mood;
         merged.temperature = rRec.temperature || merged.temperature;
         merged.statusUpdatedAt = rStatusTs;

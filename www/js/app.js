@@ -385,7 +385,7 @@
           <div class="status-grid" id="openStatusBtn">
             <div class="status-item">
               <span class="status-label">当日天气</span>
-              <span class="status-val">${weatherObj.icon} ${esc(record.weather)}</span>
+              <span class="status-val">${weatherObj.icon} ${esc(record.weather)}${record.weatherTemp ? ` ${esc(record.weatherTemp)}°C` : ''}</span>
             </div>
             <div class="status-divider"></div>
             <div class="status-item">
@@ -1032,7 +1032,7 @@
                 <div class="record-item" style="display:block;cursor:pointer;${!d.hasRecord ? 'opacity:0.65;border-style:dashed' : ''}" data-jump-date="${d.date}">
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap">
                     <span style="font-weight:700;font-size:13.5px">${d.date} · ${d.weekday}${li.lunarText ? ` <span style="font-weight:500;font-size:11.5px;color:#9B8E87">${esc(li.lunarText)}</span>` : ''}${li.solarTerm ? ` <span class="solar-term-badge">🌿 ${esc(li.solarTerm)}</span>` : ''}</span>
-                    <span style="font-size:11.5px;color:#8C7D75">${d.hasRecord ? `${esc(d.weather)} · ${esc(d.mood)} · ${esc(d.temperature)}°C` : '点击补记 ›'}</span>
+                    <span style="font-size:11.5px;color:#8C7D75">${d.hasRecord ? `${esc(d.weather)}${d.weatherTemp ? ' ' + esc(d.weatherTemp) + '°C' : ''} · ${esc(d.mood)} · 体温${esc(d.temperature)}°C` : '点击补记 ›'}</span>
                   </div>
                   ${d.hasRecord ? `
                     <div class="chip-list" style="gap:6px">
@@ -1448,6 +1448,7 @@
   function openStatusModal() {
     const rec = S.getDailyRecord(state.currentDate);
     let weather = rec.weather || '晴';
+    let weatherTemp = rec.weatherTemp != null ? String(rec.weatherTemp) : '';
     let mood = rec.mood || '开心活跃';
     let temp = rec.temperature || '36.6';
 
@@ -1457,16 +1458,20 @@
         <div class="form-group">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
             <label class="form-label" style="margin-bottom:0">当日天气</label>
-            <button class="time-now-link" id="modalAutoWeatherBtn">🔄 自动获取实时天气</button>
+            <button type="button" class="time-now-link" id="modalAutoWeatherBtn">🔄 自动获取实时天气</button>
           </div>
           <div class="chip-list">${S.WEATHER_OPTIONS.map((w) => `<span class="chip ${weather === w.label ? 'active' : ''}" data-w="${w.label}">${w.icon} ${w.label}</span>`).join('')}</div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:9px">
+            <span style="font-size:12.5px;color:#6E5E56;font-weight:600;flex-shrink:0">室外气温 (°C)</span>
+            <input id="weatherTempInput" class="form-input" style="height:38px" value="${esc(weatherTemp)}" placeholder="如 12 或 8~16（自动获取或手填）" />
+          </div>
         </div>
         <div class="form-group">
           <label class="form-label">精神状态</label>
           <div class="chip-list">${S.MOOD_OPTIONS.map((m) => `<span class="chip ${mood === m.label ? 'active' : ''}" data-m="${m.label}">${m.icon} ${m.label}</span>`).join('')}</div>
         </div>
         <div class="form-group">
-          <label class="form-label">体温 (°C)</label>
+          <label class="form-label">宝宝体温 (°C)</label>
           <div class="temp-row">
             <button class="temp-step" id="tempMinus">-0.1</button>
             <input id="tempInput" type="number" step="0.1" class="form-input" style="text-align:center;font-weight:700" value="${esc(temp)}" />
@@ -1476,13 +1481,21 @@
         <button class="btn-primary" id="saveStatusBtn">保存当日状态</button>
       `);
       document.getElementById('closeSheetBtn').onclick = closeSheet;
+      const syncStatusDraft = () => {
+        const wtEl = document.getElementById('weatherTempInput');
+        if (wtEl) weatherTemp = wtEl.value;
+        const btEl = document.getElementById('tempInput');
+        if (btEl) temp = btEl.value;
+      };
       document.getElementById('modalAutoWeatherBtn').onclick = async () => {
         if (!W) return;
+        syncStatusDraft();
         showToast('正在获取实时天气...');
         try {
           const res = await W.fetchCurrentWeather(true);
           if (res && res.ok && res.weather) {
             weather = res.weather;
+            if (res.temp != null) weatherTemp = String(res.temp);
             draw();
             showToast(`已获取实时天气：${res.weather}${res.temp != null ? ' ' + res.temp + '°C' : ''}`);
           }
@@ -1490,8 +1503,8 @@
           showToast('获取天气失败，请手动选择');
         }
       };
-      modalSheet.querySelectorAll('[data-w]').forEach((el) => { el.onclick = () => { weather = el.dataset.w; draw(); }; });
-      modalSheet.querySelectorAll('[data-m]').forEach((el) => { el.onclick = () => { mood = el.dataset.m; draw(); }; });
+      modalSheet.querySelectorAll('[data-w]').forEach((el) => { el.onclick = () => { syncStatusDraft(); weather = el.dataset.w; draw(); }; });
+      modalSheet.querySelectorAll('[data-m]').forEach((el) => { el.onclick = () => { syncStatusDraft(); mood = el.dataset.m; draw(); }; });
       const step = (d) => {
         const cur = parseFloat(document.getElementById('tempInput').value) || 36.6;
         temp = Math.min(42, Math.max(34, +(cur + d).toFixed(1))).toFixed(1);
@@ -1501,6 +1514,7 @@
       document.getElementById('tempPlus').onclick = () => step(0.1);
       document.getElementById('saveStatusBtn').onclick = () => {
         rec.weather = weather;
+        rec.weatherTemp = (document.getElementById('weatherTempInput').value || '').trim().replace(/°C$/i, '');
         rec.weatherAuto = false;
         rec.mood = mood;
         rec.temperature = (document.getElementById('tempInput').value || '36.6').trim();
@@ -2103,8 +2117,10 @@
       if (res && res.ok && res.weather) {
         const latestRec = S.getDailyRecord(today);
         if (!force && latestRec.statusUpdatedAt > 0 && latestRec.weatherAuto === false) return;
-        const changed = latestRec.weather !== res.weather;
+        const nextTemp = res.temp != null ? String(res.temp) : (latestRec.weatherTemp || '');
+        const changed = latestRec.weather !== res.weather || latestRec.weatherTemp !== nextTemp;
         latestRec.weather = res.weather;
+        latestRec.weatherTemp = nextTemp;
         latestRec.weatherAuto = true;
         if (!latestRec.statusUpdatedAt) {
           latestRec.statusUpdatedAt = Date.now();
