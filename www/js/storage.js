@@ -247,6 +247,11 @@
     if (Array.isArray(remoteData.customSupplements)) {
       writeJSON(KEYS.CUSTOM_SUPPLEMENTS, remoteData.customSupplements);
     }
+    if (remoteData.activeSleepState && typeof remoteData.activeSleepState === 'object') {
+      writeJSON(KEYS.ACTIVE_SLEEP, remoteData.activeSleepState);
+    } else {
+      localStorage.removeItem(KEYS.ACTIVE_SLEEP);
+    }
   }
 
   function getProfile() {
@@ -293,13 +298,34 @@
     localStorage.setItem(KEYS.LAST_SYNC_AT, str || '');
   }
 
-  function getActiveSleep() {
+  function getRawActiveSleep() {
     return readJSON(KEYS.ACTIVE_SLEEP, null);
   }
 
-  function setActiveSleep(obj) {
-    if (!obj) localStorage.removeItem(KEYS.ACTIVE_SLEEP);
-    else writeJSON(KEYS.ACTIVE_SLEEP, obj);
+  function getActiveSleep() {
+    const raw = getRawActiveSleep();
+    if (!raw || raw.active === false || !raw.startTime) return null;
+    return raw;
+  }
+
+  function setActiveSleep(obj, skipStamp) {
+    const role = getMemberRole();
+    const ts = Date.now();
+    if (!obj) {
+      writeJSON(KEYS.ACTIVE_SLEEP, {
+        active: false,
+        updatedAt: ts,
+        updatedBy: role
+      });
+    } else {
+      const next = Object.assign({ active: true }, obj);
+      if (!skipStamp) {
+        next.startedBy = next.startedBy || role;
+        next.updatedAt = ts;
+        next.updatedBy = role;
+      }
+      writeJSON(KEYS.ACTIVE_SLEEP, next);
+    }
   }
 
   function getWeatherCache() {
@@ -740,7 +766,19 @@
       });
     }
 
-    // 6. 合并自定义补剂类别
+    // 6. 合并正在进行的睡眠计时（LWW 接力同步：支持妈妈开始、爸爸结束）
+    if (remoteData.activeSleepState && typeof remoteData.activeSleepState === 'object') {
+      const localS = getRawActiveSleep();
+      const lTs = (localS && Number(localS.updatedAt)) || 0;
+      const rTs = Number(remoteData.activeSleepState.updatedAt) || 0;
+      if (rTs > lTs) {
+        writeJSON(KEYS.ACTIVE_SLEEP, Object.assign({}, remoteData.activeSleepState));
+        changedCount += 1;
+        recordLatest(remoteData.activeSleepState.updatedBy, rTs);
+      }
+    }
+
+    // 7. 合并自定义补剂类别
     if (Array.isArray(remoteData.customSupplements)) {
       remoteData.customSupplements.forEach((c) => addCustomSupplement(c));
     }
@@ -757,6 +795,7 @@
       vaccines: getRawVaccines(),
       weights: getRawWeights(),
       monthlySummaries: getAllMonthlySummaries(),
+      activeSleepState: getRawActiveSleep(),
       customSupplements: readJSON(KEYS.CUSTOM_SUPPLEMENTS, [])
     };
   }

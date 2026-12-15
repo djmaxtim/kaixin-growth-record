@@ -260,6 +260,24 @@
     return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
   }
 
+  function descSleepSort(a, b) {
+    const cmp = (b.endTime || b.startTime || '').localeCompare(a.endTime || a.startTime || '');
+    if (cmp !== 0) return cmp;
+    return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+  }
+
+  function isOvernightSleep(startTime, endTime) {
+    if (!startTime || !endTime) return false;
+    return endTime < startTime;
+  }
+
+  function formatSleepRange(startTime, endTime) {
+    if (isOvernightSleep(startTime, endTime)) {
+      return `昨${startTime}-${endTime}`;
+    }
+    return `${startTime}-${endTime}`;
+  }
+
   function renderDaily() {
     const profile = S.getProfile();
     const record = S.getDailyRecord(state.currentDate);
@@ -268,8 +286,14 @@
     const activeSupplements = S.getActiveItems(record.supplements);
     const activeSleeps = S.getActiveItems(record.sleeps).map((s) => {
       const mins = s.duration != null ? s.duration : D.calcSleepMinutes(s.startTime, s.endTime);
-      return Object.assign({}, s, { duration: mins, durationText: D.formatMinutes(mins) });
-    }).sort(descTimeSort);
+      const overnight = isOvernightSleep(s.startTime, s.endTime);
+      return Object.assign({}, s, {
+        duration: mins,
+        durationText: D.formatMinutes(mins),
+        overnight,
+        rangeText: formatSleepRange(s.startTime, s.endTime)
+      });
+    }).sort(descSleepSort);
     const activeExercises = S.getActiveItems(record.exercises);
     const activeCares = S.getActiveItems(record.cares);
     const activePhotos = S.getActiveItems(record.photos);
@@ -435,8 +459,8 @@
           ${activeSleepTimer ? `
             <div class="sleep-timer-bar sleeping">
               <div class="sleep-timer-info">
-                <div class="sleep-timer-title">😴 宝宝正在睡觉中</div>
-                <div class="sleep-timer-sub" id="sleepElapsedText">入睡 ${esc(activeSleepTimer.startTime)} · 已睡 ${D.formatMinutes(Math.max(1, Math.round((Date.now() - activeSleepTimer.startTs) / 60000)))}</div>
+                <div class="sleep-timer-title">😴 宝宝正在睡觉中${activeSleepTimer.startedBy ? '（' + esc(activeSleepTimer.startedBy) + '开启）' : ''}</div>
+                <div class="sleep-timer-sub" id="sleepElapsedText">${activeSleepTimer.startDate && activeSleepTimer.startDate !== D.getTodayStr() ? '昨 ' : ''}入睡 ${esc(activeSleepTimer.startTime)} · 已睡 ${D.formatMinutes(Math.max(1, Math.round((Date.now() - activeSleepTimer.startTs) / 60000)))}</div>
               </div>
               <div class="sleep-timer-btns">
                 <button class="btn-sleep-end" id="endSleepBtn">☀️ 结束</button>
@@ -446,8 +470,8 @@
           ` : `
             <div class="sleep-timer-bar">
               <div class="sleep-timer-info">
-                <div class="sleep-timer-title">快捷睡眠计时</div>
-                <div class="sleep-timer-sub">点「开始」自动记入睡，醒来点「结束」</div>
+                <div class="sleep-timer-title">快捷睡眠计时（支持家人接力）</div>
+                <div class="sleep-timer-sub">点「开始」自动记入睡，醒来任意家人点「结束」</div>
               </div>
               <div class="sleep-timer-btns">
                 <button class="btn-sleep-start" id="startSleepBtn">🌙 开始</button>
@@ -459,11 +483,12 @@
             ? '<div class="empty-tip">暂无睡眠记录，可点上方「开始」或右上角「+ 手动记」</div>'
             : `<div class="record-list">${activeSleeps.map((it) => `
               <div class="record-item">
-                <div class="record-time wide">${esc(it.startTime)}-${esc(it.endTime)}</div>
+                <div class="record-time wide">${esc(it.rangeText)}</div>
                 <div class="record-main" data-edit="sleep" data-id="${it.id}">
                   <div class="record-top">
                     <span class="record-strong">${esc(it.durationText)}</span>
                     <span class="tag tag-purple">${esc(it.type || '小睡')}</span>
+                    ${it.overnight ? '<span class="tag tag-blue">跨夜</span>' : ''}
                     ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
                   </div>
                   ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
@@ -596,7 +621,8 @@
       startSleepBtn.onclick = () => {
         const nowStr = D.getNowTimeStr();
         const today = D.getTodayStr();
-        S.setActiveSleep({ startTime: nowStr, startDate: today, startTs: Date.now() });
+        S.setActiveSleep({ startTime: nowStr, startDate: today, startTs: Date.now(), startedBy: S.getMemberRole() });
+        Sync.pushLocalChanges();
         renderDaily();
         showToast(`已记录开始睡觉（${nowStr}）`);
       };
@@ -641,6 +667,7 @@
       cancelSleepBtn.onclick = () => {
         if (!confirm('确定取消本次睡眠计时吗？')) return;
         S.setActiveSleep(null);
+        Sync.pushLocalChanges();
         renderDaily();
         showToast('已取消计时');
       };
@@ -2130,7 +2157,8 @@
     const elapsedEl = document.getElementById('sleepElapsedText');
     if (activeSleep && elapsedEl) {
       const mins = Math.max(1, Math.round((Date.now() - activeSleep.startTs) / 60000));
-      elapsedEl.textContent = `入睡 ${activeSleep.startTime} · 已睡 ${D.formatMinutes(mins)}`;
+      const prefix = activeSleep.startDate && activeSleep.startDate !== D.getTodayStr() ? '昨 ' : '';
+      elapsedEl.textContent = `${prefix}入睡 ${activeSleep.startTime} · 已睡 ${D.formatMinutes(mins)}`;
     }
   }
 
