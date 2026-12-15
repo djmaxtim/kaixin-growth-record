@@ -2,6 +2,7 @@
   const D = window.KaixinDate;
   const L = window.KaixinLunar;
   const S = window.KaixinStorage;
+  const W = window.KaixinWeather;
   const P = window.KaixinPoster;
   const Sync = window.KaixinSync;
 
@@ -10,6 +11,7 @@
   const state = {
     tab: 'daily', // 'daily' | 'vaccine' | 'stats'
     currentDate: D.getTodayStr(),
+    lastKnownToday: D.getTodayStr(),
     vaccineTab: 'records', // 'records' | 'presets'
     statsMode: 'week', // 'week' | 'month'
     weekAnchor: D.getTodayStr(),
@@ -219,19 +221,26 @@
   }
 
   /* ==================== 1. 今日记录页 ==================== */
+  function descTimeSort(a, b) {
+    const cmp = (b.time || b.startTime || '').localeCompare(a.time || a.startTime || '');
+    if (cmp !== 0) return cmp;
+    return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+  }
+
   function renderDaily() {
     const profile = S.getProfile();
     const record = S.getDailyRecord(state.currentDate);
-    const activeFeedings = S.getActiveItems(record.feedings);
-    const activeDiapers = S.getActiveItems(record.diapers);
+    const activeFeedings = S.getActiveItems(record.feedings).sort(descTimeSort);
+    const activeDiapers = S.getActiveItems(record.diapers).sort(descTimeSort);
     const activeSupplements = S.getActiveItems(record.supplements);
     const activeSleeps = S.getActiveItems(record.sleeps).map((s) => {
       const mins = s.duration != null ? s.duration : D.calcSleepMinutes(s.startTime, s.endTime);
       return Object.assign({}, s, { duration: mins, durationText: D.formatMinutes(mins) });
-    });
+    }).sort(descTimeSort);
     const activeExercises = S.getActiveItems(record.exercises);
     const activeCares = S.getActiveItems(record.cares);
     const activePhotos = S.getActiveItems(record.photos);
+    const activeSleepTimer = S.getActiveSleep();
     const summary = S.summarizeDay(record);
     const syncMeta = getSyncBarMeta();
     const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, state.currentDate);
@@ -311,7 +320,10 @@
               <div class="card-icon" style="background:#FFF4E0">🌤️</div>
               <span class="card-title">当日状态</span>
             </div>
-            <span class="card-subtitle">点击修改</span>
+            <div style="display:flex;align-items:center;gap:8px">
+              ${isToday ? '<button class="add-btn" id="autoWeatherQuickBtn">🔄 更新天气</button>' : ''}
+              <span class="card-subtitle">点击修改</span>
+            </div>
           </div>
           <div class="status-grid" id="openStatusBtn">
             <div class="status-item">
@@ -376,18 +388,57 @@
           <button class="record-del" data-del="supplements" data-id="${it.id}">×</button>
         `)}
 
-        ${renderDailyCard('😴', '#F3F0FF', '睡眠时间', `共 ${summary.totalSleepText}`, 'sleep', '+ 记睡眠', activeSleeps, (it) => `
-          <div class="record-time wide">${esc(it.startTime)}-${esc(it.endTime)}</div>
-          <div class="record-main" data-edit="sleep" data-id="${it.id}">
-            <div class="record-top">
-              <span class="record-strong">${esc(it.durationText)}</span>
-              <span class="tag tag-purple">${esc(it.type || '小睡')}</span>
-              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
+        <!-- 睡眠时间（支持一键开始/结束计时 + 手动填写） -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <div class="card-icon" style="background:#F3F0FF">😴</div>
+              <span class="card-title">睡眠时间</span>
+              <span class="card-subtitle">共 ${summary.totalSleepText}</span>
             </div>
-            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+            <button class="add-btn" data-add="sleep">+ 手动记</button>
           </div>
-          <button class="record-del" data-del="sleeps" data-id="${it.id}">×</button>
-        `)}
+
+          ${activeSleepTimer ? `
+            <div class="sleep-timer-bar sleeping">
+              <div class="sleep-timer-info">
+                <div class="sleep-timer-title">😴 宝宝正在睡觉中</div>
+                <div class="sleep-timer-sub" id="sleepElapsedText">入睡 ${esc(activeSleepTimer.startTime)} · 已睡 ${D.formatMinutes(Math.max(1, Math.round((Date.now() - activeSleepTimer.startTs) / 60000)))}</div>
+              </div>
+              <div class="sleep-timer-btns">
+                <button class="btn-sleep-end" id="endSleepBtn">☀️ 结束</button>
+                <button class="btn-sleep-cancel" id="cancelSleepBtn">取消</button>
+              </div>
+            </div>
+          ` : `
+            <div class="sleep-timer-bar">
+              <div class="sleep-timer-info">
+                <div class="sleep-timer-title">快捷睡眠计时</div>
+                <div class="sleep-timer-sub">点「开始」自动记入睡，醒来点「结束」</div>
+              </div>
+              <div class="sleep-timer-btns">
+                <button class="btn-sleep-start" id="startSleepBtn">🌙 开始</button>
+              </div>
+            </div>
+          `}
+
+          ${!activeSleeps.length
+            ? '<div class="empty-tip">暂无睡眠记录，可点上方「开始」或右上角「+ 手动记」</div>'
+            : `<div class="record-list">${activeSleeps.map((it) => `
+              <div class="record-item">
+                <div class="record-time wide">${esc(it.startTime)}-${esc(it.endTime)}</div>
+                <div class="record-main" data-edit="sleep" data-id="${it.id}">
+                  <div class="record-top">
+                    <span class="record-strong">${esc(it.durationText)}</span>
+                    <span class="tag tag-purple">${esc(it.type || '小睡')}</span>
+                    ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
+                  </div>
+                  ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+                </div>
+                <button class="record-del" data-del="sleeps" data-id="${it.id}">×</button>
+              </div>
+            `).join('')}</div>`}
+        </div>
 
         ${renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', `${summary.exerciseCount} 项`, 'exercise', '+ 记早教', activeExercises, (it) => `
           <div class="record-time">${esc(it.time)}</div>
@@ -503,6 +554,64 @@
     document.getElementById('openProfileBtn').onclick = openProfileModal;
     document.getElementById('syncStatusBar').onclick = openFamilySyncModal;
     document.getElementById('openStatusBtn').onclick = openStatusModal;
+    const autoWBtn = document.getElementById('autoWeatherQuickBtn');
+    if (autoWBtn) {
+      autoWBtn.onclick = () => autoUpdateTodayWeather(true, true);
+    }
+    const startSleepBtn = document.getElementById('startSleepBtn');
+    if (startSleepBtn) {
+      startSleepBtn.onclick = () => {
+        const nowStr = D.getNowTimeStr();
+        const today = D.getTodayStr();
+        S.setActiveSleep({ startTime: nowStr, startDate: today, startTs: Date.now() });
+        renderDaily();
+        showToast(`已记录开始睡觉（${nowStr}）`);
+      };
+    }
+    const endSleepBtn = document.getElementById('endSleepBtn');
+    if (endSleepBtn) {
+      endSleepBtn.onclick = () => {
+        const timer = S.getActiveSleep();
+        if (!timer) return;
+        const endTime = D.getNowTimeStr();
+        const elapsedMins = Math.max(1, Math.round((Date.now() - (timer.startTs || Date.now())) / 60000));
+        const calcMins = D.calcSleepMinutes(timer.startTime, endTime);
+        const duration = Math.max(1, elapsedMins >= 1440 ? elapsedMins : (calcMins > 0 ? calcMins : elapsedMins));
+        const startHour = parseInt((timer.startTime || '12:00').split(':')[0], 10);
+        const sleepType = (startHour >= 20 || startHour < 6) ? '夜睡' : (startHour >= 12 && startHour < 15 ? '午睡' : '小睡');
+        const targetDate = D.getTodayStr();
+        const rec = S.getDailyRecord(targetDate);
+        const role = S.getMemberRole();
+        const item = S.markItemUpdated({
+          id: S.genId('sleep'),
+          startTime: timer.startTime,
+          endTime,
+          duration,
+          type: sleepType,
+          note: '一键计时记录',
+          recordedBy: role
+        }, role);
+        const list = (rec.sleeps || []).slice();
+        list.push(item);
+        list.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
+        rec.sleeps = list;
+        S.saveDailyRecord(targetDate, rec);
+        S.setActiveSleep(null);
+        Sync.pushLocalChanges();
+        state.currentDate = targetDate;
+        renderDaily();
+        showToast(`已记录睡眠：${D.formatMinutes(duration)}`);
+      };
+    }
+    const cancelSleepBtn = document.getElementById('cancelSleepBtn');
+    if (cancelSleepBtn) {
+      cancelSleepBtn.onclick = () => {
+        if (!confirm('确定取消本次睡眠计时吗？')) return;
+        S.setActiveSleep(null);
+        renderDaily();
+        showToast('已取消计时');
+      };
+    }
     document.getElementById('addPhotoBtn').onclick = openPhotoModal;
     mainEl.querySelectorAll('[data-view-photo]').forEach((el) => {
       el.onclick = () => {
@@ -1285,7 +1394,10 @@
       openSheet(`
         <div class="modal-header"><span class="modal-title">编辑当日状态 (${state.currentDate})</span><button class="icon-close-btn" id="closeSheetBtn">×</button></div>
         <div class="form-group">
-          <label class="form-label">当日天气</label>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+            <label class="form-label" style="margin-bottom:0">当日天气</label>
+            <button class="time-now-link" id="modalAutoWeatherBtn">🔄 自动获取实时天气</button>
+          </div>
           <div class="chip-list">${S.WEATHER_OPTIONS.map((w) => `<span class="chip ${weather === w.label ? 'active' : ''}" data-w="${w.label}">${w.icon} ${w.label}</span>`).join('')}</div>
         </div>
         <div class="form-group">
@@ -1303,6 +1415,20 @@
         <button class="btn-primary" id="saveStatusBtn">保存当日状态</button>
       `);
       document.getElementById('closeSheetBtn').onclick = closeSheet;
+      document.getElementById('modalAutoWeatherBtn').onclick = async () => {
+        if (!W) return;
+        showToast('正在获取实时天气...');
+        try {
+          const res = await W.fetchCurrentWeather(true);
+          if (res && res.ok && res.weather) {
+            weather = res.weather;
+            draw();
+            showToast(`已获取实时天气：${res.weather}${res.temp != null ? ' ' + res.temp + '°C' : ''}`);
+          }
+        } catch (err) {
+          showToast('获取天气失败，请手动选择');
+        }
+      };
       modalSheet.querySelectorAll('[data-w]').forEach((el) => { el.onclick = () => { weather = el.dataset.w; draw(); }; });
       modalSheet.querySelectorAll('[data-m]').forEach((el) => { el.onclick = () => { mood = el.dataset.m; draw(); }; });
       const step = (d) => {
@@ -1314,6 +1440,7 @@
       document.getElementById('tempPlus').onclick = () => step(0.1);
       document.getElementById('saveStatusBtn').onclick = () => {
         rec.weather = weather;
+        rec.weatherAuto = false;
         rec.mood = mood;
         rec.temperature = (document.getElementById('tempInput').value || '36.6').trim();
         rec.statusUpdatedAt = Date.now();
@@ -1420,11 +1547,27 @@
       } else if (type === 'sleep') {
         const [h, m] = nowTime.split(':').map(Number);
         const defEnd = `${String((h + 1) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        const stVal = target ? target.startTime : nowTime;
+        const etVal = target ? target.endTime : defEnd;
+        const durText = D.formatMinutes(D.calcSleepMinutes(stVal, etVal));
         body = `
           <div class="form-row-2">
-            <div class="form-group flex-1"><label class="form-label">入睡时间</label><input id="fStart" type="time" class="form-input" value="${esc(target ? target.startTime : nowTime)}" /></div>
-            <div class="form-group flex-1"><label class="form-label">醒来时间</label><input id="fEnd" type="time" class="form-input" value="${esc(target ? target.endTime : defEnd)}" /></div>
+            <div class="form-group flex-1">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                <label class="form-label" style="margin-bottom:0">入睡时间</label>
+                <button class="time-now-link" id="setStartNowBtn">现在</button>
+              </div>
+              <input id="fStart" type="time" class="form-input" value="${esc(stVal)}" />
+            </div>
+            <div class="form-group flex-1">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                <label class="form-label" style="margin-bottom:0">醒来时间</label>
+                <button class="time-now-link" id="setEndNowBtn">现在</button>
+              </div>
+              <input id="fEnd" type="time" class="form-input" value="${esc(etVal)}" />
+            </div>
           </div>
+          <div id="sleepDurPreview" style="background:#F3F0FF;color:#6B52DE;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:600;text-align:center;margin-bottom:12px">预计睡眠时长：${durText}</div>
           <div class="form-group"><label class="form-label">睡眠类型</label><div class="chip-list">${['小睡', '午睡', '夜睡'].map((s) => `<span class="chip ${selChip === s ? 'active' : ''}" data-chip="${s}">${s}</span>`).join('')}</div></div>
           <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
         `;
@@ -1460,6 +1603,24 @@
       `);
 
       document.getElementById('closeSheetBtn').onclick = closeSheet;
+      if (type === 'sleep') {
+        const updateDurPreview = () => {
+          const st = document.getElementById('fStart').value;
+          const et = document.getElementById('fEnd').value;
+          const el = document.getElementById('sleepDurPreview');
+          if (el) el.textContent = `预计睡眠时长：${D.formatMinutes(D.calcSleepMinutes(st, et))}`;
+        };
+        document.getElementById('fStart').onchange = updateDurPreview;
+        document.getElementById('fEnd').onchange = updateDurPreview;
+        document.getElementById('setStartNowBtn').onclick = () => {
+          document.getElementById('fStart').value = D.getNowTimeStr();
+          updateDurPreview();
+        };
+        document.getElementById('setEndNowBtn').onclick = () => {
+          document.getElementById('fEnd').value = D.getNowTimeStr();
+          updateDurPreview();
+        };
+      }
       modalSheet.querySelectorAll('[data-chip]').forEach((el) => {
         el.onclick = () => {
           selChip = el.dataset.chip;
@@ -1867,6 +2028,89 @@
     };
   }
 
+  /* ==================== 0点自动翻页 & 自动天气更新 & 实时睡眠计时刷新 ==================== */
+  async function autoUpdateTodayWeather(force, notifyUser) {
+    if (!W) return;
+    const today = D.getTodayStr();
+    const rec = S.getDailyRecord(today);
+    // 如果用户今天已经手动改过天气，且不是手动点「更新天气」，则不覆盖
+    if (!force && rec.statusUpdatedAt > 0 && rec.weatherAuto === false) return;
+    try {
+      if (notifyUser) showToast('正在获取实时天气...');
+      const res = await W.fetchCurrentWeather(!!force);
+      if (res && res.ok && res.weather) {
+        const latestRec = S.getDailyRecord(today);
+        if (!force && latestRec.statusUpdatedAt > 0 && latestRec.weatherAuto === false) return;
+        const changed = latestRec.weather !== res.weather;
+        latestRec.weather = res.weather;
+        latestRec.weatherAuto = true;
+        if (!latestRec.statusUpdatedAt) {
+          latestRec.statusUpdatedAt = Date.now();
+          latestRec.statusUpdatedBy = '自动天气';
+        }
+        S.saveDailyRecord(today, latestRec);
+        if (changed) Sync.pushLocalChanges();
+        if (state.tab === 'daily' && state.currentDate === today && modalOverlay.classList.contains('hidden')) {
+          renderDaily();
+        }
+        if (notifyUser) {
+          showToast(`已更新今日天气：${res.weather}${res.temp != null ? ' ' + res.temp + '°C' : ''}`);
+        }
+      }
+    } catch (e) {
+      if (notifyUser) showToast('获取天气失败，请稍后重试或手动选择');
+    }
+  }
+
+  function checkMidnightRollover() {
+    const nowToday = D.getTodayStr();
+    if (nowToday !== state.lastKnownToday) {
+      const prevToday = state.lastKnownToday;
+      state.lastKnownToday = nowToday;
+      let shouldRerender = false;
+
+      // 如果用户停留在“昨天（原今天）”，过了0点自动翻页到新的一天
+      if (state.currentDate === prevToday) {
+        state.currentDate = nowToday;
+        shouldRerender = true;
+      }
+      if (state.weekAnchor === prevToday) {
+        state.weekAnchor = nowToday;
+        shouldRerender = true;
+      }
+      if (state.monthAnchor === D.getYearMonthStr(prevToday)) {
+        state.monthAnchor = D.getYearMonthStr(nowToday);
+        shouldRerender = true;
+      }
+
+      if (shouldRerender && modalOverlay.classList.contains('hidden')) {
+        render();
+        showToast(`已自动切换至新的一天（${nowToday}）`);
+      }
+      autoUpdateTodayWeather(true, false);
+    }
+
+    // 如果正在睡眠计时中，实时刷新已睡分钟数
+    const activeSleep = S.getActiveSleep();
+    const elapsedEl = document.getElementById('sleepElapsedText');
+    if (activeSleep && elapsedEl) {
+      const mins = Math.max(1, Math.round((Date.now() - activeSleep.startTs) / 60000));
+      elapsedEl.textContent = `入睡 ${activeSleep.startTime} · 已睡 ${D.formatMinutes(mins)}`;
+    }
+  }
+
+  setInterval(checkMidnightRollover, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      checkMidnightRollover();
+      autoUpdateTodayWeather(false, false);
+    }
+  });
+  window.addEventListener('focus', () => {
+    checkMidnightRollover();
+  });
+
   render();
   Sync.init();
+  autoUpdateTodayWeather(false, false);
 })();

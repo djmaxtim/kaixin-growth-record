@@ -12,7 +12,9 @@
     LAST_SYNC_AT: 'kaixin_app_last_sync_at_v1',
     CLOUD_OVERRIDE: 'kaixin_app_cloud_override_v1',
     MONTHLY_SUMMARIES: 'kaixin_app_monthly_summaries_v1',
-    IS_DEMO_STATE: 'kaixin_app_is_demo_v1'
+    IS_DEMO_STATE: 'kaixin_app_is_demo_v1',
+    ACTIVE_SLEEP: 'kaixin_app_active_sleep_v1',
+    WEATHER_CACHE: 'kaixin_app_weather_cache_v1'
   };
 
   const WEATHER_OPTIONS = [
@@ -289,6 +291,24 @@
 
   function setLastSyncAt(str) {
     localStorage.setItem(KEYS.LAST_SYNC_AT, str || '');
+  }
+
+  function getActiveSleep() {
+    return readJSON(KEYS.ACTIVE_SLEEP, null);
+  }
+
+  function setActiveSleep(obj) {
+    if (!obj) localStorage.removeItem(KEYS.ACTIVE_SLEEP);
+    else writeJSON(KEYS.ACTIVE_SLEEP, obj);
+  }
+
+  function getWeatherCache() {
+    return readJSON(KEYS.WEATHER_CACHE, null);
+  }
+
+  function setWeatherCache(obj) {
+    if (!obj) localStorage.removeItem(KEYS.WEATHER_CACHE);
+    else writeJSON(KEYS.WEATHER_CACHE, obj);
   }
 
   function generateFamilyCode() {
@@ -794,6 +814,10 @@
     setFamilyCode,
     getLastSyncAt,
     setLastSyncAt,
+    getActiveSleep,
+    setActiveSleep,
+    getWeatherCache,
+    setWeatherCache,
     generateFamilyCode,
     getCloudConfig,
     setCloudOverrideConfig,

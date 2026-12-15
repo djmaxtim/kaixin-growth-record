@@ -51,9 +51,16 @@ jobs:
           p = "android/app/src/main/AndroidManifest.xml"
           with open(p, "r", encoding="utf-8") as f:
               xml = f.read()
-          perm = '    <uses-permission android:name="android.permission.CAMERA" />'
-          if perm not in xml:
-              xml = xml.replace("<application", perm + "\n    <application", 1)
+          perms = [
+              '    <uses-permission android:name="android.permission.CAMERA" />',
+              '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />'
+          ]
+          changed = False
+          for perm in perms:
+              if perm not in xml:
+                  xml = xml.replace("<application", perm + "\n    <application", 1)
+                  changed = True
+          if changed:
               with open(p, "w", encoding="utf-8") as f:
                   f.write(xml)
           PY
