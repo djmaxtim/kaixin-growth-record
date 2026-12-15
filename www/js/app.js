@@ -3,6 +3,7 @@
   const L = window.KaixinLunar;
   const S = window.KaixinStorage;
   const W = window.KaixinWeather;
+  const TW = window.KaixinTimeWheel;
   const P = window.KaixinPoster;
   const Sync = window.KaixinSync;
 
@@ -60,6 +61,38 @@
   function openSheet(html) {
     modalSheet.innerHTML = html;
     modalOverlay.classList.remove('hidden');
+  }
+
+  function renderTimeField(id, val) {
+    const safe = esc(val || D.getNowTimeStr());
+    return `
+      <input id="${id}" type="hidden" value="${safe}" />
+      <button type="button" class="time-trigger" data-tw-target="${id}">
+        <span data-tw-display="${id}">${safe}</span>
+        <span class="time-trigger-hint">滑动选择 ›</span>
+      </button>
+    `;
+  }
+
+  function setTimeFieldValue(id, val) {
+    const input = document.getElementById(id);
+    if (input) input.value = val;
+    const disp = modalSheet.querySelector(`[data-tw-display="${id}"]`);
+    if (disp) disp.textContent = val;
+  }
+
+  function bindTimeWheels(onChanged) {
+    modalSheet.querySelectorAll('[data-tw-target]').forEach((btn) => {
+      btn.onclick = () => {
+        const targetId = btn.dataset.twTarget;
+        const input = document.getElementById(targetId);
+        const curVal = (input && input.value) || D.getNowTimeStr();
+        TW.open(curVal, (picked) => {
+          setTimeFieldValue(targetId, picked);
+          if (onChanged) onChanged(targetId, picked);
+        });
+      };
+    });
   }
 
   function closeSheet() {
@@ -1308,7 +1341,7 @@
 
         <div class="form-group">
           <label class="form-label">拍摄时间</label>
-          <input id="pTime" type="time" class="form-input" value="${esc(timeVal)}" />
+          ${renderTimeField('pTime', timeVal)}
         </div>
 
         <div class="form-group">
@@ -1320,6 +1353,7 @@
       `);
 
       document.getElementById('closeSheetBtn').onclick = closeSheet;
+      bindTimeWheels((_, val) => { timeVal = val; });
       const syncDraft = () => {
         timeVal = document.getElementById('pTime').value || timeVal;
         captionVal = document.getElementById('pCaption').value;
@@ -1516,7 +1550,7 @@
       let body = '';
       if (type === 'feeding') {
         body = `
-          <div class="form-group"><label class="form-label">喝奶时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+          <div class="form-group"><label class="form-label">喝奶时间</label>${renderTimeField('fTime', target ? target.time : nowTime)}</div>
           <div class="form-group">
             <label class="form-label">喝奶量 (ml)</label>
             <input id="fAmount" type="number" class="form-input" value="${esc(target ? target.amount : 120)}" />
@@ -1527,7 +1561,7 @@
         `;
       } else if (type === 'diaper') {
         body = `
-          <div class="form-group"><label class="form-label">更换时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+          <div class="form-group"><label class="form-label">更换时间</label>${renderTimeField('fTime', target ? target.time : nowTime)}</div>
           <div class="form-group"><label class="form-label">排泄类型</label><div class="chip-list">${S.DIAPER_TYPES.map((d) => `<span class="chip ${selChip === d.value ? 'active' : ''}" data-chip="${d.value}">${d.icon} ${d.label}</span>`).join('')}</div></div>
           <div class="form-group"><label class="form-label">性状/备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" placeholder="如：金黄色软便" /></div>
         `;
@@ -1539,7 +1573,7 @@
             <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义补剂类别" />
           </div>
           <div class="form-row-2">
-            <div class="form-group flex-1"><label class="form-label">服用时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+            <div class="form-group flex-1"><label class="form-label">服用时间</label>${renderTimeField('fTime', target ? target.time : nowTime)}</div>
             <div class="form-group flex-1"><label class="form-label">剂量</label><input id="fDose" class="form-input" value="${esc(target ? target.dose : '1粒')}" /></div>
           </div>
           <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
@@ -1555,16 +1589,16 @@
             <div class="form-group flex-1">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
                 <label class="form-label" style="margin-bottom:0">入睡时间</label>
-                <button class="time-now-link" id="setStartNowBtn">现在</button>
+                <button type="button" class="time-now-link" id="setStartNowBtn">现在</button>
               </div>
-              <input id="fStart" type="time" class="form-input" value="${esc(stVal)}" />
+              ${renderTimeField('fStart', stVal)}
             </div>
             <div class="form-group flex-1">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
                 <label class="form-label" style="margin-bottom:0">醒来时间</label>
-                <button class="time-now-link" id="setEndNowBtn">现在</button>
+                <button type="button" class="time-now-link" id="setEndNowBtn">现在</button>
               </div>
-              <input id="fEnd" type="time" class="form-input" value="${esc(etVal)}" />
+              ${renderTimeField('fEnd', etVal)}
             </div>
           </div>
           <div id="sleepDurPreview" style="background:#F3F0FF;color:#6B52DE;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:600;text-align:center;margin-bottom:12px">预计睡眠时长：${durText}</div>
@@ -1579,7 +1613,7 @@
             <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义项目" />
           </div>
           <div class="form-row-2">
-            <div class="form-group flex-1"><label class="form-label">时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+            <div class="form-group flex-1"><label class="form-label">时间</label>${renderTimeField('fTime', target ? target.time : nowTime)}</div>
             <div class="form-group flex-1"><label class="form-label">时长 (分钟)</label><input id="fDur" type="number" class="form-input" value="${esc(target ? target.duration : 15)}" /></div>
           </div>
           <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
@@ -1591,7 +1625,7 @@
             <div class="chip-list">${S.CARE_PRESETS.map((c) => `<span class="chip ${selChip === c ? 'active' : ''}" data-chip="${c}">${c}</span>`).join('')}</div>
             <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义护理项" />
           </div>
-          <div class="form-group"><label class="form-label">护理时间</label><input id="fTime" type="time" class="form-input" value="${esc(target ? target.time : nowTime)}" /></div>
+          <div class="form-group"><label class="form-label">护理时间</label>${renderTimeField('fTime', target ? target.time : nowTime)}</div>
           <div class="form-group"><label class="form-label">详细说明（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
         `;
       }
@@ -1603,21 +1637,21 @@
       `);
 
       document.getElementById('closeSheetBtn').onclick = closeSheet;
+      const updateDurPreview = () => {
+        if (type !== 'sleep') return;
+        const st = document.getElementById('fStart').value;
+        const et = document.getElementById('fEnd').value;
+        const el = document.getElementById('sleepDurPreview');
+        if (el) el.textContent = `预计睡眠时长：${D.formatMinutes(D.calcSleepMinutes(st, et))}`;
+      };
+      bindTimeWheels(updateDurPreview);
       if (type === 'sleep') {
-        const updateDurPreview = () => {
-          const st = document.getElementById('fStart').value;
-          const et = document.getElementById('fEnd').value;
-          const el = document.getElementById('sleepDurPreview');
-          if (el) el.textContent = `预计睡眠时长：${D.formatMinutes(D.calcSleepMinutes(st, et))}`;
-        };
-        document.getElementById('fStart').onchange = updateDurPreview;
-        document.getElementById('fEnd').onchange = updateDurPreview;
         document.getElementById('setStartNowBtn').onclick = () => {
-          document.getElementById('fStart').value = D.getNowTimeStr();
+          setTimeFieldValue('fStart', D.getNowTimeStr());
           updateDurPreview();
         };
         document.getElementById('setEndNowBtn').onclick = () => {
-          document.getElementById('fEnd').value = D.getNowTimeStr();
+          setTimeFieldValue('fEnd', D.getNowTimeStr());
           updateDurPreview();
         };
       }
@@ -1788,6 +1822,7 @@
       `);
 
       document.getElementById('closeSheetBtn').onclick = closeSheet;
+      bindTimeWheels((_, val) => { timeVal = val; });
       const syncDraft = () => {
         highlightsVal = document.getElementById('msHighlights').value;
         nextGoalVal = document.getElementById('msNextGoal').value;
