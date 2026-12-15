@@ -415,31 +415,46 @@ input, textarea, select {
   align-items: center;
   background: #FFF9F5;
   border-radius: 13px;
-  padding: 11px 6px;
+  padding: 12px 4px;
   cursor: pointer;
 }
 
 .status-item {
   flex: 1;
+  min-width: 0;
+  padding: 0 10px;
   text-align: center;
 }
 
 .status-divider {
   width: 1px;
-  height: 30px;
+  height: 36px;
   background: #F2E4DC;
+  flex-shrink: 0;
 }
 
 .status-label {
   display: block;
   font-size: 11px;
   color: #9B8E87;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 
 .status-val {
+  display: block;
   font-size: 14px;
   font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.status-temp-sub {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #8C7D75;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 .temp-normal { color: #2B9D74; }

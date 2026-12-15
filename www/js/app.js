@@ -419,7 +419,8 @@
           <div class="status-grid" id="openStatusBtn">
             <div class="status-item">
               <span class="status-label">当日天气</span>
-              <span class="status-val">${weatherObj.icon} ${esc(record.weather)}${record.weatherTemp ? ` ${esc(record.weatherTemp)}°C` : ''}</span>
+              <span class="status-val">${weatherObj.icon} ${esc(record.weather)}</span>
+              ${record.weatherTemp ? `<span class="status-temp-sub">${esc(record.weatherTemp)}°C</span>` : ''}
             </div>
             <div class="status-divider"></div>
             <div class="status-item">
@@ -473,19 +474,6 @@
           <button class="record-del" data-del="diapers" data-id="${it.id}">×</button>
         `, false)}
 
-        ${renderDailyCard('💊', '#E9FAF3', '每日补剂', summary.supplementCount ? `已记录 ${summary.supplementCount} 项` : '暂无记录', 'supplement', '+ 记补剂', activeSupplements, (it) => `
-          <div class="record-time">${esc(it.time)}</div>
-          <div class="record-main" data-edit="supplement" data-id="${it.id}">
-            <div class="record-top">
-              <span class="tag tag-mint">${esc(it.category)}</span>
-              ${it.dose ? `<span class="record-sub">${esc(it.dose)}</span>` : ''}
-              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
-            </div>
-            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
-          </div>
-          <button class="record-del" data-del="supplements" data-id="${it.id}">×</button>
-        `, true)}
-
         <!-- 睡眠时间（支持一键开始/结束计时 + 手动填写） -->
         <div class="card" id="sec-sleep">
           <div class="card-header">
@@ -538,6 +526,19 @@
               </div>
             `).join('')}</div>`}
         </div>
+
+        ${renderDailyCard('💊', '#E9FAF3', '每日补剂', summary.supplementCount ? `已记录 ${summary.supplementCount} 项` : '暂无记录', 'supplement', '+ 记补剂', activeSupplements, (it) => `
+          <div class="record-time">${esc(it.time)}</div>
+          <div class="record-main" data-edit="supplement" data-id="${it.id}">
+            <div class="record-top">
+              <span class="tag tag-mint">${esc(it.category)}</span>
+              ${it.dose ? `<span class="record-sub">${esc(it.dose)}</span>` : ''}
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
+            </div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="supplements" data-id="${it.id}">×</button>
+        `, true)}
 
         ${renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', summary.exerciseCount ? `${summary.exerciseCount} 项` : '暂无记录', 'exercise', '+ 记早教', activeExercises, (it) => `
           <div class="record-time">${esc(it.time)}</div>
