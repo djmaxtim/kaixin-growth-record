@@ -1448,7 +1448,10 @@
   function openStatusModal() {
     const rec = S.getDailyRecord(state.currentDate);
     let weather = rec.weather || '晴';
-    let weatherTemp = rec.weatherTemp != null ? String(rec.weatherTemp) : '';
+    const rawRange = rec.weatherTemp != null ? String(rec.weatherTemp).replace(/°C$/i, '') : '';
+    const rangeParts = rawRange.split(/[~～]/);
+    let minTempVal = rangeParts.length >= 2 ? rangeParts[0].trim() : rawRange.trim();
+    let maxTempVal = rangeParts.length >= 2 ? rangeParts[1].trim() : '';
     let mood = rec.mood || '开心活跃';
     let temp = rec.temperature || '36.6';
 
@@ -1462,8 +1465,11 @@
           </div>
           <div class="chip-list">${S.WEATHER_OPTIONS.map((w) => `<span class="chip ${weather === w.label ? 'active' : ''}" data-w="${w.label}">${w.icon} ${w.label}</span>`).join('')}</div>
           <div style="display:flex;align-items:center;gap:8px;margin-top:9px">
-            <span style="font-size:12.5px;color:#6E5E56;font-weight:600;flex-shrink:0">室外气温 (°C)</span>
-            <input id="weatherTempInput" class="form-input" style="height:38px" value="${esc(weatherTemp)}" placeholder="如 12 或 8~16（自动获取或手填）" />
+            <span style="font-size:12.5px;color:#6E5E56;font-weight:600;flex-shrink:0">当日气温</span>
+            <input id="weatherMinInput" type="number" class="form-input" style="height:38px;text-align:center" value="${esc(minTempVal)}" placeholder="最低温" />
+            <span style="font-weight:700;color:#9B8E87">~</span>
+            <input id="weatherMaxInput" type="number" class="form-input" style="height:38px;text-align:center" value="${esc(maxTempVal)}" placeholder="最高温" />
+            <span style="font-size:12.5px;color:#6E5E56;flex-shrink:0">°C</span>
           </div>
         </div>
         <div class="form-group">
@@ -1482,8 +1488,10 @@
       `);
       document.getElementById('closeSheetBtn').onclick = closeSheet;
       const syncStatusDraft = () => {
-        const wtEl = document.getElementById('weatherTempInput');
-        if (wtEl) weatherTemp = wtEl.value;
+        const minEl = document.getElementById('weatherMinInput');
+        const maxEl = document.getElementById('weatherMaxInput');
+        if (minEl) minTempVal = minEl.value.trim();
+        if (maxEl) maxTempVal = maxEl.value.trim();
         const btEl = document.getElementById('tempInput');
         if (btEl) temp = btEl.value;
       };
@@ -1495,9 +1503,14 @@
           const res = await W.fetchCurrentWeather(true);
           if (res && res.ok && res.weather) {
             weather = res.weather;
-            if (res.temp != null) weatherTemp = String(res.temp);
+            const tr = res.tempRange || res.temp || '';
+            if (tr) {
+              const p = String(tr).split('~');
+              minTempVal = p[0] || '';
+              maxTempVal = p[1] || '';
+            }
             draw();
-            showToast(`已获取实时天气：${res.weather}${res.temp != null ? ' ' + res.temp + '°C' : ''}`);
+            showToast(`已获取实时天气：${res.weather}${tr ? ' ' + tr + '°C' : ''}`);
           }
         } catch (err) {
           showToast('获取天气失败，请手动选择');
@@ -1513,8 +1526,14 @@
       document.getElementById('tempMinus').onclick = () => step(-0.1);
       document.getElementById('tempPlus').onclick = () => step(0.1);
       document.getElementById('saveStatusBtn').onclick = () => {
+        syncStatusDraft();
+        let rangeStr = '';
+        if (minTempVal !== '' && maxTempVal !== '') rangeStr = `${minTempVal}~${maxTempVal}`;
+        else if (minTempVal !== '') rangeStr = minTempVal;
+        else if (maxTempVal !== '') rangeStr = maxTempVal;
+
         rec.weather = weather;
-        rec.weatherTemp = (document.getElementById('weatherTempInput').value || '').trim().replace(/°C$/i, '');
+        rec.weatherTemp = rangeStr;
         rec.weatherAuto = false;
         rec.mood = mood;
         rec.temperature = (document.getElementById('tempInput').value || '36.6').trim();

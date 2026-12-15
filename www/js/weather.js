@@ -99,12 +99,12 @@
 
   async function fetchCurrentWeather(force) {
     const cache = S.getWeatherCache();
-    if (!force && cache && cache.weather && Date.now() - (cache.fetchedAt || 0) < 30 * 60 * 1000) {
-      return { ok: true, weather: cache.weather, temp: cache.temp, city: cache.city || '', fromCache: true };
+    if (!force && cache && cache.weather && cache.tempRange && Date.now() - (cache.fetchedAt || 0) < 30 * 60 * 1000) {
+      return { ok: true, weather: cache.weather, temp: cache.tempRange, tempRange: cache.tempRange, city: cache.city || '', fromCache: true };
     }
 
     const loc = await resolveLocation();
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(4)}&longitude=${loc.lon.toFixed(4)}&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat.toFixed(4)}&longitude=${loc.lon.toFixed(4)}&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_min,temperature_2m_max&forecast_days=1&timezone=auto`;
     const resp = await fetch(url);
     if (!resp.ok) {
       throw new Error(`天气接口返回 HTTP ${resp.status}`);
@@ -114,7 +114,14 @@
     if (!cur) throw new Error('天气数据格式异常');
 
     const weather = mapWmoToWeather(cur.weather_code, cur.wind_speed_10m);
-    const temp = cur.temperature_2m != null ? Math.round(cur.temperature_2m) : null;
+    const dMin = data.daily && Array.isArray(data.daily.temperature_2m_min) ? data.daily.temperature_2m_min[0] : null;
+    const dMax = data.daily && Array.isArray(data.daily.temperature_2m_max) ? data.daily.temperature_2m_max[0] : null;
+    let tempRange = '';
+    if (dMin != null && dMax != null) {
+      tempRange = `${Math.round(dMin)}~${Math.round(dMax)}`;
+    } else if (cur.temperature_2m != null) {
+      tempRange = String(Math.round(cur.temperature_2m));
+    }
 
     S.setWeatherCache({
       lat: loc.lat,
@@ -122,11 +129,12 @@
       city: loc.city || '',
       locAt: Date.now(),
       weather,
-      temp,
+      temp: tempRange,
+      tempRange,
       fetchedAt: Date.now()
     });
 
-    return { ok: true, weather, temp, city: loc.city || '', fromCache: false };
+    return { ok: true, weather, temp: tempRange, tempRange, city: loc.city || '', fromCache: false };
   }
 
   global.KaixinWeather = {
