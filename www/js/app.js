@@ -20,6 +20,7 @@
     weekAnchor: D.getTodayStr(),
     monthAnchor: D.getYearMonthStr(D.getTodayStr()),
     onlyRecorded: true,
+    elderMoreOpen: false,
     lastPosterUrl: '',
     pendingRemoteRefresh: false
   };
@@ -248,8 +249,15 @@
     });
   });
 
+  function applyElderModeClass() {
+    if (document.body && S.getElderMode) {
+      document.body.classList.toggle('elder-mode', S.getElderMode());
+    }
+  }
+
   /* 渲染入口 */
   function render() {
+    applyElderModeClass();
     if (state.tab === 'daily') renderDaily();
     else if (state.tab === 'health' || state.tab === 'vaccine') renderHealth();
     else renderStats();
@@ -344,6 +352,7 @@
     const daysSinceBirth = D.calcDaysSinceBirth(profile.birthDate, state.currentDate);
     const ageDetail = D.formatAgeDetail(profile.birthDate, state.currentDate);
     const isToday = state.currentDate === D.getTodayStr();
+    const isElder = S.getElderMode();
     const sinceFeed = isToday ? getElapsedSinceLatest('feedings') : '';
     const sinceDiaper = isToday ? getElapsedSinceLatest('diapers') : '';
     const lunarInfo = L ? L.getLunarInfo(state.currentDate) : { lunarText: '', solarTerm: '' };
@@ -365,6 +374,95 @@
         weightDelta = diff > 0 ? `较上次 +${diff}kg` : diff < 0 ? `较上次 ${diff}kg` : '与上次持平';
       }
     }
+
+    const exerciseCardHtml = renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', summary.exerciseCount ? `${summary.exerciseCount} 项` : '暂无记录', 'exercise', '+ 记早教', activeExercises, (it) => `
+          <div class="record-time">${esc(it.time)}</div>
+          <div class="record-main" data-edit="exercise" data-id="${it.id}">
+            <div class="record-top">
+              <span class="tag tag-amber">${esc(it.category)}</span>
+              ${it.duration ? `<span class="record-sub">${it.duration} 分钟</span>` : ''}
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
+            </div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="exercises" data-id="${it.id}">×</button>
+        `, true);
+
+    const careCardHtml = renderDailyCard('🛁', '#FFF0F5', '当日护理', summary.careCount ? `${summary.careCount} 项` : '暂无记录', 'care', '+ 记护理', activeCares, (it) => `
+          <div class="record-time">${esc(it.time)}</div>
+          <div class="record-main" data-edit="care" data-id="${it.id}">
+            <div class="record-top">
+              <span class="tag tag-pink">${esc(it.category)}</span>
+              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
+            </div>
+            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
+          </div>
+          <button class="record-del" data-del="cares" data-id="${it.id}">×</button>
+        `, true);
+
+    const photoCardHtml = `
+        <!-- 每日成长照片（拍照 / 上传） -->
+        <div class="card ${!activePhotos.length ? 'card-compact' : ''}" id="sec-photo">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <div class="card-icon" style="background:#FFF0EB">📷</div>
+              <span class="card-title">每日成长照片</span>
+              <span class="card-subtitle">${activePhotos.length ? activePhotos.length + ' 张' : '暂无照片'}</span>
+            </div>
+            <button class="add-btn" id="addPhotoBtn">+ 拍/传照片</button>
+          </div>
+          ${activePhotos.length ? `
+              <div class="photo-grid">
+                ${activePhotos.map((ph) => `
+                  <div class="photo-tile" data-view-photo="${ph.id}">
+                    <img src="${esc(ph.dataUrl)}" alt="成长照片" />
+                    <span class="photo-badge">${esc(ph.caption || ph.time || '')}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+        </div>
+    `;
+
+    const weightCardHtml = `
+        <!-- 体重记录（非每日必填） -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <div class="card-icon" style="background:#E9FAF3">⚖️</div>
+              <span class="card-title">体重记录</span>
+              ${latestW ? `<span class="card-subtitle">最新 ${latestW.weight} kg</span>` : ''}
+            </div>
+            <button class="add-btn" data-add="weight">+ 记体重</button>
+          </div>
+          ${latestW ? `
+            <div class="weight-bar">
+              <div>
+                <div style="font-size:13px;font-weight:700;color:#2B7A5D">最近一次测量</div>
+                <div style="font-size:11.5px;color:#7D998E;margin-top:2px">${esc(latestW.date)}${latestW.note ? ' · ' + esc(latestW.note) : ''}</div>
+              </div>
+              <div style="text-align:right">
+                <div class="weight-val">${latestW.weight} <span style="font-size:12px">kg</span></div>
+                ${weightDelta ? `<span class="tag tag-mint" style="margin-top:3px">${weightDelta}</span>` : ''}
+              </div>
+            </div>
+          ` : '<div class="empty-tip">暂无体重记录（称重时随时记录即可）</div>'}
+          ${todayWeights.length ? `
+            <div class="record-list" style="margin-top:10px">
+              ${todayWeights.map((w) => `
+                <div class="record-item">
+                  <div class="record-time">当日</div>
+                  <div class="record-main" data-edit="weight" data-id="${w.id}">
+                    <div class="record-top"><span class="record-strong">${w.weight} kg</span><span class="tag tag-mint">已记录</span></div>
+                    ${w.note ? `<div class="record-note">${esc(w.note)}</div>` : ''}
+                  </div>
+                  <button class="record-del" data-del="weights" data-id="${w.id}">×</button>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+    `;
 
     mainEl.innerHTML = `
       <div class="hero-bg">
@@ -455,6 +553,15 @@
           <div class="since-strip">
             <div class="since-pill" data-jump-sec="sec-feeding" id="sinceFeedPill">🍼 距上次喝奶 <b>${sinceFeed || '暂无'}</b></div>
             <div class="since-pill" data-jump-sec="sec-diaper" id="sinceDiaperPill">🧷 距上次尿裤 <b>${sinceDiaper || '暂无'}</b></div>
+          </div>
+        ` : ''}
+
+        ${isElder ? `
+          <div class="elder-quick-grid">
+            <button class="elder-quick-btn eq-milk" id="eqMilkBtn">🍼 记喝奶</button>
+            <button class="elder-quick-btn eq-pee" id="eqPeeBtn">💧 换小便</button>
+            <button class="elder-quick-btn eq-poop" id="eqPoopBtn">💩 换大便</button>
+            <button class="elder-quick-btn eq-sleep ${activeSleepTimer ? 'sleeping' : ''}" id="eqSleepBtn">${activeSleepTimer ? '☀️ 醒来结束' : '🌙 开始睡觉'}</button>
           </div>
         ` : ''}
 
@@ -549,90 +656,16 @@
           <button class="record-del" data-del="supplements" data-id="${it.id}">×</button>
         `, true)}
 
-        ${renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', summary.exerciseCount ? `${summary.exerciseCount} 项` : '暂无记录', 'exercise', '+ 记早教', activeExercises, (it) => `
-          <div class="record-time">${esc(it.time)}</div>
-          <div class="record-main" data-edit="exercise" data-id="${it.id}">
-            <div class="record-top">
-              <span class="tag tag-amber">${esc(it.category)}</span>
-              ${it.duration ? `<span class="record-sub">${it.duration} 分钟</span>` : ''}
-              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
-            </div>
-            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
-          </div>
-          <button class="record-del" data-del="exercises" data-id="${it.id}">×</button>
-        `, true)}
-
-        ${renderDailyCard('🛁', '#FFF0F5', '当日护理', summary.careCount ? `${summary.careCount} 项` : '暂无记录', 'care', '+ 记护理', activeCares, (it) => `
-          <div class="record-time">${esc(it.time)}</div>
-          <div class="record-main" data-edit="care" data-id="${it.id}">
-            <div class="record-top">
-              <span class="tag tag-pink">${esc(it.category)}</span>
-              ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
-            </div>
-            ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
-          </div>
-          <button class="record-del" data-del="cares" data-id="${it.id}">×</button>
-        `, true)}
-
-        <!-- 每日成长照片（拍照 / 上传） -->
-        <div class="card ${!activePhotos.length ? 'card-compact' : ''}" id="sec-photo">
-          <div class="card-header">
-            <div class="card-title-wrap">
-              <div class="card-icon" style="background:#FFF0EB">📷</div>
-              <span class="card-title">每日成长照片</span>
-              <span class="card-subtitle">${activePhotos.length ? activePhotos.length + ' 张' : '暂无照片'}</span>
-            </div>
-            <button class="add-btn" id="addPhotoBtn">+ 拍/传照片</button>
-          </div>
-          ${activePhotos.length ? `
-              <div class="photo-grid">
-                ${activePhotos.map((ph) => `
-                  <div class="photo-tile" data-view-photo="${ph.id}">
-                    <img src="${esc(ph.dataUrl)}" alt="成长照片" />
-                    <span class="photo-badge">${esc(ph.caption || ph.time || '')}</span>
-                  </div>
-                `).join('')}
-              </div>
-            ` : ''}
-        </div>
-
-        <!-- 体重记录（非每日必填） -->
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title-wrap">
-              <div class="card-icon" style="background:#E9FAF3">⚖️</div>
-              <span class="card-title">体重记录</span>
-              ${latestW ? `<span class="card-subtitle">最新 ${latestW.weight} kg</span>` : ''}
-            </div>
-            <button class="add-btn" data-add="weight">+ 记体重</button>
-          </div>
-          ${latestW ? `
-            <div class="weight-bar">
-              <div>
-                <div style="font-size:13px;font-weight:700;color:#2B7A5D">最近一次测量</div>
-                <div style="font-size:11.5px;color:#7D998E;margin-top:2px">${esc(latestW.date)}${latestW.note ? ' · ' + esc(latestW.note) : ''}</div>
-              </div>
-              <div style="text-align:right">
-                <div class="weight-val">${latestW.weight} <span style="font-size:12px">kg</span></div>
-                ${weightDelta ? `<span class="tag tag-mint" style="margin-top:3px">${weightDelta}</span>` : ''}
-              </div>
-            </div>
-          ` : '<div class="empty-tip">暂无体重记录（称重时随时记录即可）</div>'}
-          ${todayWeights.length ? `
-            <div class="record-list" style="margin-top:10px">
-              ${todayWeights.map((w) => `
-                <div class="record-item">
-                  <div class="record-time">当日</div>
-                  <div class="record-main" data-edit="weight" data-id="${w.id}">
-                    <div class="record-top"><span class="record-strong">${w.weight} kg</span><span class="tag tag-mint">已记录</span></div>
-                    ${w.note ? `<div class="record-note">${esc(w.note)}</div>` : ''}
-                  </div>
-                  <button class="record-del" data-del="weights" data-id="${w.id}">×</button>
-                </div>
-              `).join('')}
-            </div>
-          ` : ''}
-        </div>
+        ${isElder ? `
+          ${photoCardHtml}
+          <button class="elder-more-toggle" id="elderMoreToggleBtn">${state.elderMoreOpen ? '收起更多记录（早教 / 护理 / 体重） ▲' : '展开更多记录（早教 / 护理 / 体重） ▼'}</button>
+          ${state.elderMoreOpen ? `${exerciseCardHtml}${careCardHtml}${weightCardHtml}` : ''}
+        ` : `
+          ${exerciseCardHtml}
+          ${careCardHtml}
+          ${photoCardHtml}
+          ${weightCardHtml}
+        `}
       </div>
     `;
 
@@ -671,50 +704,85 @@
     if (autoWBtn) {
       autoWBtn.onclick = () => autoUpdateTodayWeather(true, true);
     }
+    const doStartSleep = () => {
+      const nowStr = D.getNowTimeStr();
+      const today = D.getTodayStr();
+      S.setActiveSleep({ startTime: nowStr, startDate: today, startTs: Date.now(), startedBy: S.getMemberRole() });
+      Sync.pushLocalChanges();
+      renderDaily();
+      showToast(`已记录开始睡觉（${nowStr}）`);
+    };
+    const doEndSleep = () => {
+      const timer = S.getActiveSleep();
+      if (!timer) return;
+      const endTime = D.getNowTimeStr();
+      const elapsedMins = Math.max(1, Math.round((Date.now() - (timer.startTs || Date.now())) / 60000));
+      const calcMins = D.calcSleepMinutes(timer.startTime, endTime);
+      const duration = Math.max(1, elapsedMins >= 1440 ? elapsedMins : (calcMins > 0 ? calcMins : elapsedMins));
+      const startHour = parseInt((timer.startTime || '12:00').split(':')[0], 10);
+      const sleepType = (startHour >= 20 || startHour < 6) ? '夜睡' : (startHour >= 12 && startHour < 15 ? '午睡' : '小睡');
+      const targetDate = D.getTodayStr();
+      const rec = S.getDailyRecord(targetDate);
+      const role = S.getMemberRole();
+      const item = S.markItemUpdated({
+        id: S.genId('sleep'),
+        startTime: timer.startTime,
+        endTime,
+        duration,
+        type: sleepType,
+        note: '一键计时记录',
+        recordedBy: role
+      }, role);
+      const list = (rec.sleeps || []).slice();
+      list.push(item);
+      list.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
+      rec.sleeps = list;
+      S.saveDailyRecord(targetDate, rec);
+      S.setActiveSleep(null);
+      Sync.pushLocalChanges();
+      state.currentDate = targetDate;
+      renderDaily();
+      showToast(`已记录睡眠：${D.formatMinutes(duration)}`);
+    };
+    const doQuickDiaper = (diaperType) => {
+      const nowStr = D.getNowTimeStr();
+      const targetDate = state.currentDate;
+      const rec = S.getDailyRecord(targetDate);
+      const role = S.getMemberRole();
+      const list = (rec.diapers || []).slice();
+      list.push(S.markItemUpdated({
+        id: S.genId('diaper'),
+        time: nowStr,
+        type: diaperType,
+        note: '',
+        recordedBy: role
+      }, role));
+      list.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+      rec.diapers = list;
+      S.saveDailyRecord(targetDate, rec);
+      Sync.pushLocalChanges();
+      renderDaily();
+      showToast(`已记一笔${diaperType === 'poop' ? '大便' : '小便'}（${nowStr}）`);
+    };
+
     const startSleepBtn = document.getElementById('startSleepBtn');
-    if (startSleepBtn) {
-      startSleepBtn.onclick = () => {
-        const nowStr = D.getNowTimeStr();
-        const today = D.getTodayStr();
-        S.setActiveSleep({ startTime: nowStr, startDate: today, startTs: Date.now(), startedBy: S.getMemberRole() });
-        Sync.pushLocalChanges();
-        renderDaily();
-        showToast(`已记录开始睡觉（${nowStr}）`);
-      };
-    }
+    if (startSleepBtn) startSleepBtn.onclick = doStartSleep;
     const endSleepBtn = document.getElementById('endSleepBtn');
-    if (endSleepBtn) {
-      endSleepBtn.onclick = () => {
-        const timer = S.getActiveSleep();
-        if (!timer) return;
-        const endTime = D.getNowTimeStr();
-        const elapsedMins = Math.max(1, Math.round((Date.now() - (timer.startTs || Date.now())) / 60000));
-        const calcMins = D.calcSleepMinutes(timer.startTime, endTime);
-        const duration = Math.max(1, elapsedMins >= 1440 ? elapsedMins : (calcMins > 0 ? calcMins : elapsedMins));
-        const startHour = parseInt((timer.startTime || '12:00').split(':')[0], 10);
-        const sleepType = (startHour >= 20 || startHour < 6) ? '夜睡' : (startHour >= 12 && startHour < 15 ? '午睡' : '小睡');
-        const targetDate = D.getTodayStr();
-        const rec = S.getDailyRecord(targetDate);
-        const role = S.getMemberRole();
-        const item = S.markItemUpdated({
-          id: S.genId('sleep'),
-          startTime: timer.startTime,
-          endTime,
-          duration,
-          type: sleepType,
-          note: '一键计时记录',
-          recordedBy: role
-        }, role);
-        const list = (rec.sleeps || []).slice();
-        list.push(item);
-        list.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
-        rec.sleeps = list;
-        S.saveDailyRecord(targetDate, rec);
-        S.setActiveSleep(null);
-        Sync.pushLocalChanges();
-        state.currentDate = targetDate;
+    if (endSleepBtn) endSleepBtn.onclick = doEndSleep;
+
+    const eqMilkBtn = document.getElementById('eqMilkBtn');
+    if (eqMilkBtn) eqMilkBtn.onclick = () => openRecordModal('feeding', '');
+    const eqPeeBtn = document.getElementById('eqPeeBtn');
+    if (eqPeeBtn) eqPeeBtn.onclick = () => doQuickDiaper('pee');
+    const eqPoopBtn = document.getElementById('eqPoopBtn');
+    if (eqPoopBtn) eqPoopBtn.onclick = () => doQuickDiaper('poop');
+    const eqSleepBtn = document.getElementById('eqSleepBtn');
+    if (eqSleepBtn) eqSleepBtn.onclick = () => (S.getActiveSleep() ? doEndSleep() : doStartSleep());
+    const elderMoreBtn = document.getElementById('elderMoreToggleBtn');
+    if (elderMoreBtn) {
+      elderMoreBtn.onclick = () => {
+        state.elderMoreOpen = !state.elderMoreOpen;
         renderDaily();
-        showToast(`已记录睡眠：${D.formatMinutes(duration)}`);
       };
     }
     const cancelSleepBtn = document.getElementById('cancelSleepBtn');
@@ -1677,6 +1745,7 @@
   function openProfileModal() {
     const p = Object.assign({}, S.getProfile());
     let role = S.getMemberRole();
+    let elderEnabled = S.getElderMode();
 
     function draw() {
       openSheet(`
@@ -1715,6 +1784,15 @@
             ${S.ROLE_PRESETS.map((r) => `<span class="chip ${role === r ? 'active' : ''}" data-role="${r}">${r}</span>`).join('')}
           </div>
         </div>
+        ${S.isElderRole(role) ? `
+          <div class="elder-mode-box">
+            <label class="form-label" style="margin-bottom:8px">👵 长辈界面模式（仅本机生效，不影响爸妈手机）</label>
+            <div class="chip-list">
+              <span class="chip ${!elderEnabled ? 'active' : ''}" data-pelder="0">标准模式</span>
+              <span class="chip ${elderEnabled ? 'active' : ''}" data-pelder="1">👵 长辈大字模式</span>
+            </div>
+          </div>
+        ` : ''}
         <button class="btn-primary" id="saveProfileBtn">保存宝宝档案</button>
         <button class="btn-secondary" style="color:#D95B3B;background:#FFF2ED" id="resetFreshBtn">清空演示数据，新建我的宝宝</button>
       `);
@@ -1729,8 +1807,30 @@
       modalSheet.querySelectorAll('[data-gender]').forEach((el) => {
         el.onclick = () => { p.gender = el.dataset.gender; draw(); };
       });
+      const syncProfileDraft = () => {
+        const nEl = document.getElementById('pfName');
+        const bEl = document.getElementById('pfBirth');
+        const bwEl = document.getElementById('pfBW');
+        const bhEl = document.getElementById('pfBH');
+        if (nEl) p.name = nEl.value;
+        if (bEl) p.birthDate = bEl.value;
+        if (bwEl) p.birthWeight = bwEl.value;
+        if (bhEl) p.birthHeight = bhEl.value;
+      };
       modalSheet.querySelectorAll('[data-role]').forEach((el) => {
-        el.onclick = () => { role = el.dataset.role; draw(); };
+        el.onclick = () => {
+          syncProfileDraft();
+          role = el.dataset.role;
+          if (!S.isElderRole(role)) elderEnabled = false;
+          draw();
+        };
+      });
+      modalSheet.querySelectorAll('[data-pelder]').forEach((el) => {
+        el.onclick = () => {
+          syncProfileDraft();
+          elderEnabled = el.dataset.pelder === '1';
+          draw();
+        };
       });
       document.getElementById('saveProfileBtn').onclick = () => {
         p.name = (document.getElementById('pfName').value || '').trim() || '开心';
@@ -1739,6 +1839,8 @@
         p.birthHeight = (document.getElementById('pfBH').value || '').trim();
         S.saveProfile(p);
         S.setMemberRole(role);
+        if (S.isElderRole(role)) S.setElderMode(elderEnabled);
+        applyElderModeClass();
         Sync.pushLocalChanges();
         closeSheet();
         render();
@@ -2710,6 +2812,16 @@
           </div>
         </div>
 
+        ${S.isElderRole(role) ? `
+          <div class="elder-mode-box">
+            <label class="form-label" style="margin-bottom:8px">👵 长辈界面模式（仅本机生效，不影响家人手机）</label>
+            <div class="chip-list">
+              <span class="chip ${!S.getElderMode() ? 'active' : ''}" data-felder="0">标准模式</span>
+              <span class="chip ${S.getElderMode() ? 'active' : ''}" data-felder="1">👵 长辈大字模式</span>
+            </div>
+          </div>
+        ` : ''}
+
         ${code ? `
           <div class="family-code-box">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
@@ -2766,9 +2878,20 @@
       modalSheet.querySelectorAll('[data-frole]').forEach((el) => {
         el.onclick = () => {
           S.setMemberRole(el.dataset.frole);
+          applyElderModeClass();
           draw();
-          updateSyncBarDom();
+          render();
           showToast(`记录人已设为「${el.dataset.frole}」`);
+        };
+      });
+      modalSheet.querySelectorAll('[data-felder]').forEach((el) => {
+        el.onclick = () => {
+          const on = el.dataset.felder === '1';
+          S.setElderMode(on);
+          applyElderModeClass();
+          draw();
+          render();
+          showToast(on ? '已开启长辈大字模式' : '已切换为标准模式');
         };
       });
 

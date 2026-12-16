@@ -18,7 +18,8 @@
     TEMP_LOGS: 'kaixin_app_temp_logs_v1',
     MED_LOGS: 'kaixin_app_med_logs_v1',
     SYMPTOM_LOGS: 'kaixin_app_symptom_logs_v1',
-    CLINIC_VISITS: 'kaixin_app_clinic_visits_v1'
+    CLINIC_VISITS: 'kaixin_app_clinic_visits_v1',
+    ELDER_MODE: 'kaixin_app_elder_mode_v1'
   };
 
   const WEATHER_OPTIONS = [
@@ -63,6 +64,7 @@
 
   const AVATAR_EMOJIS = ['👶', '👧', '🧒', '🍼', '🐻', '🐰', '🦁', '🐥', '🌟'];
   const ROLE_PRESETS = ['妈妈', '爸爸', '奶奶', '爷爷', '外婆', '外公', '阿姨', '家人'];
+  const ELDER_ROLES = ['奶奶', '爷爷', '外婆', '外公'];
   const VACCINE_DOSES = ['第1剂', '第2剂', '第3剂', '第4剂', '第5剂', '第6剂', '加强针'];
   const VACCINE_TOTAL_OPTIONS = [1, 2, 3, 4, 5, 6];
   const MILESTONE_PRESETS = [
@@ -299,9 +301,25 @@
     return localStorage.getItem(KEYS.MEMBER_ROLE) || '妈妈';
   }
 
+  function isElderRole(role) {
+    return ELDER_ROLES.indexOf((role || '').trim()) !== -1;
+  }
+
+  function getElderMode() {
+    if (!isElderRole(getMemberRole())) return false;
+    return localStorage.getItem(KEYS.ELDER_MODE) === '1';
+  }
+
+  function setElderMode(enabled) {
+    localStorage.setItem(KEYS.ELDER_MODE, enabled ? '1' : '0');
+  }
+
   function setMemberRole(role) {
     const clean = (role || '').trim() || '家人';
     localStorage.setItem(KEYS.MEMBER_ROLE, clean);
+    if (!isElderRole(clean)) {
+      localStorage.setItem(KEYS.ELDER_MODE, '0');
+    }
     return clean;
   }
 
@@ -1044,6 +1062,7 @@
     CARE_PRESETS,
     AVATAR_EMOJIS,
     ROLE_PRESETS,
+    ELDER_ROLES,
     VACCINE_DOSES,
     VACCINE_TOTAL_OPTIONS,
     MILESTONE_PRESETS,
@@ -1064,6 +1083,9 @@
     saveProfile,
     getMemberRole,
     setMemberRole,
+    isElderRole,
+    getElderMode,
+    setElderMode,
     getFamilyCode,
     setFamilyCode,
     getLastSyncAt,

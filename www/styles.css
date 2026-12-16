@@ -1751,3 +1751,110 @@ input, textarea, select {
   cursor: pointer;
   display: block;
 }
+
+/* ==================== 长辈大字模式 (Elder Mode) ==================== */
+.elder-mode-box {
+  background: #FFF7F2;
+  border: 1px solid #FFD8C9;
+  border-radius: 14px;
+  padding: 12px 13px;
+  margin-bottom: 14px;
+}
+
+.elder-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.elder-quick-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 60px;
+  border-radius: 16px;
+  border: 2px solid transparent;
+  font-size: 18px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.elder-quick-btn:active {
+  transform: scale(0.96);
+}
+
+.eq-milk { background: #FFF0EB; border-color: #FFCAB8; color: #D94E2A; }
+.eq-pee { background: #E9F5FF; border-color: #B9DFFF; color: #1F6EC9; }
+.eq-poop { background: #FFF6E0; border-color: #FFE099; color: #B86D00; }
+.eq-sleep { background: #F0ECFF; border-color: #CFC3FF; color: #5B40D1; }
+.eq-sleep.sleeping { background: linear-gradient(135deg, #FF9A7B, #FF7452); border-color: #FF7452; color: #FFFFFF; }
+
+.elder-more-toggle {
+  width: 100%;
+  height: 48px;
+  border-radius: 14px;
+  border: 1px dashed #E5CFC3;
+  background: #FFFFFF;
+  color: #5A4B44;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 13px;
+  cursor: pointer;
+}
+
+body.elder-mode {
+  font-size: 16.5px;
+  --text: #221A16;
+  --text-sub: #594C45;
+  --text-muted: #786A62;
+}
+
+body.elder-mode .baby-name { font-size: 22px; }
+body.elder-mode .baby-meta { font-size: 13.5px; color: #594C45; font-weight: 600; }
+body.elder-mode .days-num { font-size: 28px; }
+body.elder-mode .date-text { font-size: 18px; }
+body.elder-mode .date-sub,
+body.elder-mode .date-lunar { font-size: 13.5px; }
+body.elder-mode .date-arrow { font-size: 15px; font-weight: 700; color: #4A3E38; }
+
+body.elder-mode .card-title { font-size: 19px; }
+body.elder-mode .card-subtitle { font-size: 14px; color: #594C45; font-weight: 600; }
+body.elder-mode .add-btn { height: 36px; padding: 0 15px; font-size: 14.5px; font-weight: 700; }
+
+body.elder-mode .status-label { font-size: 13px; color: #594C45; font-weight: 600; }
+body.elder-mode .status-val { font-size: 16.5px; }
+body.elder-mode .status-temp-sub { font-size: 13.5px; color: #594C45; }
+
+body.elder-mode .tile-val { font-size: 15.5px; }
+body.elder-mode .tile-label { font-size: 12px; font-weight: 600; }
+body.elder-mode .since-pill { font-size: 13.5px; padding: 9px 10px; font-weight: 600; }
+
+body.elder-mode .record-item { padding: 13px 12px; }
+body.elder-mode .record-time { width: 66px; font-size: 16px; color: #4A3E38; }
+body.elder-mode .record-time.wide { width: 102px; font-size: 14px; }
+body.elder-mode .record-strong { font-size: 18px; }
+body.elder-mode .record-sub { font-size: 15px; }
+body.elder-mode .record-note { font-size: 14px; color: #594C45; }
+body.elder-mode .tag { height: 27px; padding: 0 11px; font-size: 13px; }
+body.elder-mode .recorder-pill { height: 24px; font-size: 12px; color: #594C45; }
+body.elder-mode .record-del { width: 36px; height: 36px; font-size: 22px; }
+
+body.elder-mode .nav-icon { font-size: 24px; }
+body.elder-mode .nav-label { font-size: 13.5px; }
+body.elder-mode .modal-title { font-size: 19px; }
+body.elder-mode .form-label { font-size: 15px; color: #4A3E38; }
+body.elder-mode .form-input,
+body.elder-mode .time-trigger { height: 50px; font-size: 17px; }
+body.elder-mode .chip { height: 38px; padding: 0 15px; font-size: 15px; }
+body.elder-mode .btn-primary,
+body.elder-mode .btn-soft,
+body.elder-mode .btn-secondary { height: 50px; font-size: 17px; }
+body.elder-mode .wheel-item { font-size: 21px; }
+body.elder-mode .wheel-item.selected { font-size: 25px; }
