@@ -190,8 +190,11 @@ input, textarea, select {
 .badge-girl { background: #FFEAF2; color: #DE4A84; }
 
 .baby-meta {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .days-box {

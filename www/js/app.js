@@ -376,7 +376,7 @@
                 <span class="baby-name">${esc(profile.name || '开心')}</span>
                 <span class="gender-badge ${profile.gender === '女宝宝' ? 'badge-girl' : 'badge-boy'}">${profile.gender === '女宝宝' ? '♀ 女宝宝' : '♂ 男宝宝'}</span>
               </div>
-              <div class="baby-meta">出生日：${esc(profile.birthDate || '点击设置')} · ${esc(ageDetail)}</div>
+              <div class="baby-meta">出生：${esc(profile.birthDate || '点击设置')} · ${esc(ageDetail)}</div>
             </div>
           </div>
           <div class="days-box">

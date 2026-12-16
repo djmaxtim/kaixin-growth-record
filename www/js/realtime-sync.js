@@ -261,10 +261,10 @@
     setStatus('connecting');
     checkAndPullIfNeeded(familyCode);
 
-    // 3 秒轻量级 revision 心跳检测（单次仅 ~80 字节，变更时立刻拉取合并）
+    // 15 秒轻量级 revision 心跳检测（比 3 秒省 80% 云函数调用额度，切回前台与编辑时依然立即同步）
     state.pollTimer = setInterval(() => {
       checkAndPullIfNeeded(familyCode);
-    }, 3000);
+    }, 15000);
   }
 
   function stopRealtime() {
