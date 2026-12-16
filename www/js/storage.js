@@ -378,8 +378,13 @@
   function getCloudConfig() {
     const defaults = global.KAIXIN_CLOUD_DEFAULTS || {};
     const override = readJSON(KEYS.CLOUD_OVERRIDE, {});
+    const oldIsolatedTcb = 'cloud1-d6gra09rxc3a6-d1a46a8760b-1258415304.ap-shanghai.app.tcloudbase.com';
+    let effectiveUrl = override.url != null ? override.url : (defaults.url || '');
+    if (effectiveUrl && effectiveUrl.indexOf(oldIsolatedTcb) !== -1 && defaults.url) {
+      effectiveUrl = defaults.url;
+    }
     return {
-      url: (override.url != null ? override.url : defaults.url || '').trim().replace(/\/+$/, ''),
+      url: effectiveUrl.trim().replace(/\/+$/, ''),
       syncToken: (override.syncToken != null ? override.syncToken : defaults.syncToken || '').trim(),
       anonKey: (override.anonKey != null ? override.anonKey : defaults.anonKey || '').trim(),
       tableName: (override.tableName || defaults.tableName || 'kaixin_families').trim()
