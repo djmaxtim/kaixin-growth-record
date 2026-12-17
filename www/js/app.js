@@ -291,7 +291,7 @@
       if (!modalOverlay.classList.contains('hidden')) return true;
       if (!posterOverlay.classList.contains('hidden')) return true;
       if (!photoLightbox.classList.contains('hidden')) return true;
-      const twEl = document.getElementById('kaixinTimeWheelMask');
+      const twEl = document.getElementById('timeWheelOverlay');
       if (twEl && !twEl.classList.contains('hidden')) return true;
       return false;
     };
@@ -735,7 +735,7 @@
                   <div class="record-top">
                     <span class="record-strong">${esc(it.durationText)}</span>
                     <span class="tag tag-purple">${esc(it.type || '小睡')}</span>
-                    ${it.overnight ? '<span class="tag tag-blue">跨夜</span>' : ''}
+                    ${(it.overnight || it.splitCrossDay) ? '<span class="tag tag-blue">跨日</span>' : ''}
                     ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
                   </div>
                   ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
@@ -812,6 +812,38 @@
     if (autoWBtn) {
       autoWBtn.onclick = () => autoUpdateTodayWeather(true, true);
     }
+    const saveSleepSegments = (segments, meta, editCtx) => {
+      const role = S.getMemberRole();
+      let reusedEditId = false;
+      segments.forEach((seg) => {
+        const rec = S.getDailyRecord(seg.date);
+        const list = (rec.sleeps || []).slice();
+        const canReuse = !!(editCtx && editCtx.editId && !reusedEditId && seg.date === editCtx.originDate);
+        const id = canReuse ? editCtx.editId : S.genId('sleep');
+        if (canReuse) reusedEditId = true;
+        const stamped = S.markItemUpdated({
+          id,
+          startTime: seg.startTime,
+          endTime: seg.endTime,
+          duration: seg.duration,
+          type: meta.type,
+          note: meta.note,
+          splitCrossDay: !!seg.isSplit,
+          recordedBy: (editCtx && editCtx.recordedBy) || role
+        }, role);
+        const idx = list.findIndex((x) => x.id === id);
+        if (idx >= 0) list[idx] = stamped; else list.push(stamped);
+        list.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
+        rec.sleeps = list;
+        S.saveDailyRecord(seg.date, rec);
+      });
+      if (editCtx && editCtx.editId && !reusedEditId && editCtx.originDate) {
+        const origRec = S.getDailyRecord(editCtx.originDate);
+        origRec.sleeps = S.markItemDeleted(origRec.sleeps, editCtx.editId);
+        S.saveDailyRecord(editCtx.originDate, origRec);
+      }
+    };
+
     const doStartSleep = () => {
       const nowStr = D.getNowTimeStr();
       const today = D.getTodayStr();
@@ -824,33 +856,29 @@
       const timer = S.getActiveSleep();
       if (!timer) return;
       const endTime = D.getNowTimeStr();
-      const elapsedMins = Math.max(1, Math.round((Date.now() - (timer.startTs || Date.now())) / 60000));
-      const calcMins = D.calcSleepMinutes(timer.startTime, endTime);
-      const duration = Math.max(1, elapsedMins >= 1440 ? elapsedMins : (calcMins > 0 ? calcMins : elapsedMins));
-      const startHour = parseInt((timer.startTime || '12:00').split(':')[0], 10);
-      const sleepType = (startHour >= 20 || startHour < 6) ? '夜睡' : (startHour >= 12 && startHour < 15 ? '午睡' : '小睡');
       const targetDate = D.getTodayStr();
-      const rec = S.getDailyRecord(targetDate);
-      const role = S.getMemberRole();
-      const item = S.markItemUpdated({
-        id: S.genId('sleep'),
-        startTime: timer.startTime,
-        endTime,
-        duration,
-        type: sleepType,
-        note: '一键计时记录',
-        recordedBy: role
-      }, role);
-      const list = (rec.sleeps || []).slice();
-      list.push(item);
-      list.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
-      rec.sleeps = list;
-      S.saveDailyRecord(targetDate, rec);
+      const startDate = timer.startDate || (endTime < timer.startTime ? D.shiftDate(targetDate, -1) : targetDate);
+      const startHour = parseInt((timer.startTime || '12:00').split(':')[0], 10);
+      const sleepType = (startHour >= 20 || startHour < 6 || startDate < targetDate)
+        ? '夜睡'
+        : (startHour >= 12 && startHour < 15 ? '午睡' : '小睡');
+
+      let segments = D.splitOvernightSleep(startDate, timer.startTime, targetDate, endTime);
+      if (!segments.length) {
+        // 不足1分钟时至少记录1分钟
+        segments = [{ date: targetDate, startTime: timer.startTime, endTime, duration: 1, isSplit: false }];
+      }
+      saveSleepSegments(segments, { type: sleepType, note: '一键计时记录' }, null);
       S.setActiveSleep(null);
       Sync.pushLocalChanges();
       state.currentDate = targetDate;
       renderDaily();
-      showToast(`已记录睡眠：${D.formatMinutes(duration)}`);
+      if (segments.length > 1) {
+        const summaryStr = segments.map((s) => `${s.date.slice(5)}(${D.formatMinutes(s.duration)})`).join(' + ');
+        showToast(`跨日睡眠已拆分：${summaryStr}`);
+      } else {
+        showToast(`已记录睡眠：${D.formatMinutes(segments[0].duration)}`);
+      }
     };
     const doQuickDiaper = (diaperType) => {
       const nowStr = D.getNowTimeStr();
@@ -2250,6 +2278,7 @@
     }
 
     let selChip = '';
+    let crossDayDir = 'prev_to_cur'; // 'prev_to_cur' (昨晚→当日) | 'cur_to_next' (当日→次日)
     if (type === 'feeding') selChip = target ? target.type : '配方奶';
     if (type === 'diaper') selChip = target ? target.type : 'pee';
     if (type === 'supplement') selChip = target ? target.category : S.getSupplementOptions()[0];
@@ -2299,6 +2328,8 @@
         const stVal = target ? target.startTime : nowTime;
         const etVal = target ? target.endTime : defEnd;
         const durText = D.formatMinutes(D.calcSleepMinutes(stVal, etVal));
+        const prevDate = D.shiftDate(state.currentDate, -1);
+        const nextDate = D.shiftDate(state.currentDate, 1);
         body = `
           <div class="form-row-2">
             <div class="form-group flex-1">
@@ -2316,7 +2347,14 @@
               ${renderTimeField('fEnd', etVal)}
             </div>
           </div>
-          <div id="sleepDurPreview" style="background:#F3F0FF;color:#6B52DE;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:600;text-align:center;margin-bottom:12px">预计睡眠时长：${durText}</div>
+          <div id="sleepDurPreview" style="background:#F3F0FF;color:#6B52DE;padding:9px 12px;border-radius:10px;font-size:12.5px;font-weight:600;text-align:center;margin-bottom:10px;line-height:1.55">预计睡眠时长：${durText}</div>
+          <div id="sleepCrossDirBox" class="form-group hidden">
+            <label class="form-label">跨日归属（将按 00:00 自动拆分计入两天）</label>
+            <div class="chip-list">
+              <span class="chip ${crossDayDir === 'prev_to_cur' ? 'active' : ''}" data-cdir="prev_to_cur">昨晚(${prevDate.slice(5)}) → 当日(${state.currentDate.slice(5)})</span>
+              <span class="chip ${crossDayDir === 'cur_to_next' ? 'active' : ''}" data-cdir="cur_to_next">当日(${state.currentDate.slice(5)}) → 次日(${nextDate.slice(5)})</span>
+            </div>
+          </div>
           <div class="form-group"><label class="form-label">睡眠类型</label><div class="chip-list">${['小睡', '午睡', '夜睡'].map((s) => `<span class="chip ${selChip === s ? 'active' : ''}" data-chip="${s}">${s}</span>`).join('')}</div></div>
           <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
         `;
@@ -2359,10 +2397,31 @@
         const st = document.getElementById('fStart').value;
         const et = document.getElementById('fEnd').value;
         const el = document.getElementById('sleepDurPreview');
-        if (el) el.textContent = `预计睡眠时长：${D.formatMinutes(D.calcSleepMinutes(st, et))}`;
+        const dirBox = document.getElementById('sleepCrossDirBox');
+        const isCross = D.toMinutes(et) < D.toMinutes(st);
+        if (dirBox) dirBox.classList.toggle('hidden', !isCross);
+        if (!el) return;
+        if (isCross) {
+          const sDate = crossDayDir === 'prev_to_cur' ? D.shiftDate(state.currentDate, -1) : state.currentDate;
+          const eDate = crossDayDir === 'prev_to_cur' ? state.currentDate : D.shiftDate(state.currentDate, 1);
+          const segs = D.splitOvernightSleep(sDate, st, eDate, et);
+          const totalMin = segs.reduce((acc, s) => acc + s.duration, 0);
+          const detail = segs.map((s) => `${s.date.slice(5)} ${s.startTime}-${s.endTime}(${D.formatMinutes(s.duration)})`).join(' + ');
+          el.textContent = `跨日睡眠共 ${D.formatMinutes(totalMin)}，保存自动拆分：${detail}`;
+        } else {
+          el.textContent = `预计睡眠时长：${D.formatMinutes(D.calcSleepMinutes(st, et))}`;
+        }
       };
       bindTimeWheels(updateDurPreview);
       if (type === 'sleep') {
+        updateDurPreview();
+        modalSheet.querySelectorAll('[data-cdir]').forEach((el) => {
+          el.onclick = () => {
+            crossDayDir = el.dataset.cdir;
+            modalSheet.querySelectorAll('[data-cdir]').forEach((x) => x.classList.toggle('active', x === el));
+            updateDurPreview();
+          };
+        });
         document.getElementById('setStartNowBtn').onclick = () => {
           setTimeFieldValue('fStart', D.getNowTimeStr());
           updateDurPreview();
@@ -2404,6 +2463,46 @@
           const et = document.getElementById('fEnd').value;
           const mins = D.calcSleepMinutes(st, et);
           if (mins <= 0) return showToast('睡眠时长需大于0分钟');
+          const isCross = D.toMinutes(et) < D.toMinutes(st);
+          if (isCross) {
+            const sDate = crossDayDir === 'prev_to_cur' ? D.shiftDate(state.currentDate, -1) : state.currentDate;
+            const eDate = crossDayDir === 'prev_to_cur' ? state.currentDate : D.shiftDate(state.currentDate, 1);
+            const segs = D.splitOvernightSleep(sDate, st, eDate, et);
+            let reusedEditId = false;
+            segs.forEach((seg) => {
+              const dRec = S.getDailyRecord(seg.date);
+              const dList = (dRec.sleeps || []).slice();
+              const canReuse = !!(editId && !reusedEditId && seg.date === state.currentDate);
+              const sid = canReuse ? editId : S.genId('sleep');
+              if (canReuse) reusedEditId = true;
+              const stampedSeg = S.markItemUpdated({
+                id: sid,
+                startTime: seg.startTime,
+                endTime: seg.endTime,
+                duration: seg.duration,
+                type: selChip,
+                note,
+                splitCrossDay: true,
+                recordedBy: (target && target.recordedBy) || role
+              }, role);
+              const sIdx = dList.findIndex((x) => x.id === sid);
+              if (sIdx >= 0) dList[sIdx] = stampedSeg; else dList.push(stampedSeg);
+              dList.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
+              dRec.sleeps = dList;
+              S.saveDailyRecord(seg.date, dRec);
+            });
+            if (editId && !reusedEditId) {
+              const origRec = S.getDailyRecord(state.currentDate);
+              origRec.sleeps = S.markItemDeleted(origRec.sleeps, editId);
+              S.saveDailyRecord(state.currentDate, origRec);
+            }
+            Sync.pushLocalChanges();
+            closeSheet();
+            renderDaily();
+            const msg = segs.map((s) => `${s.date.slice(5)}(${D.formatMinutes(s.duration)})`).join(' + ');
+            showToast(`跨日睡眠已拆分：${msg}`);
+            return;
+          }
           item = { id: editId || S.genId('sleep'), startTime: st, endTime: et, duration: mins, type: selChip, note, recordedBy: role };
         } else if (type === 'exercise') {
           const cat = document.getElementById('fCustom').value.trim() || selChip;

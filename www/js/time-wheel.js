@@ -129,8 +129,13 @@
     let m = new Date().getMinutes();
     if (initialTimeStr && /^\d{1,2}:\d{1,2}$/.test(initialTimeStr.trim())) {
       const parts = initialTimeStr.trim().split(':').map(Number);
-      h = parts[0];
-      m = parts[1];
+      if (parts[0] >= 24) {
+        h = 23;
+        m = 59;
+      } else {
+        h = parts[0];
+        m = parts[1];
+      }
     }
     overlayEl.classList.remove('hidden');
     requestAnimationFrame(() => {

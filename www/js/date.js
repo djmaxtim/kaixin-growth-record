@@ -80,16 +80,82 @@
     return parts.join('');
   }
 
+  function toMinutes(timeStr) {
+    if (!timeStr) return 0;
+    const [h, m] = String(timeStr).split(':').map(Number);
+    return (Number(h) || 0) * 60 + (Number(m) || 0);
+  }
+
   function calcSleepMinutes(startTime, endTime) {
     if (!startTime || !endTime) return 0;
-    const [sh, sm] = startTime.split(':').map(Number);
-    const [eh, em] = endTime.split(':').map(Number);
-    let startTotal = sh * 60 + sm;
-    let endTotal = eh * 60 + em;
+    let startTotal = toMinutes(startTime);
+    let endTotal = toMinutes(endTime);
     if (endTotal < startTotal) {
       endTotal += 24 * 60;
     }
     return Math.max(0, endTotal - startTotal);
+  }
+
+  /**
+   * 将跨日睡眠按自然日（00:00 ~ 24:00）自动拆分为对应日期的多段记录
+   * @returns {Array<{date: string, startTime: string, endTime: string, duration: number, isSplit: boolean}>}
+   */
+  function splitOvernightSleep(startDate, startTime, endDate, endTime) {
+    const sDate = startDate || getTodayStr();
+    let eDate = endDate || sDate;
+    const sMin = toMinutes(startTime);
+    const eMin = toMinutes(endTime);
+
+    if (eDate < sDate) {
+      eDate = sDate;
+    }
+    if (eDate === sDate && eMin < sMin) {
+      eDate = shiftDate(sDate, 1);
+    }
+
+    if (eDate === sDate) {
+      const dur = Math.max(0, eMin - sMin);
+      return dur > 0
+        ? [{ date: sDate, startTime, endTime, duration: dur, isSplit: false }]
+        : [];
+    }
+
+    const segments = [];
+    const firstDur = Math.max(0, 1440 - sMin);
+    if (firstDur > 0) {
+      segments.push({
+        date: sDate,
+        startTime,
+        endTime: '24:00',
+        duration: firstDur,
+        isSplit: true
+      });
+    }
+
+    let cursor = shiftDate(sDate, 1);
+    let guard = 0;
+    while (cursor < eDate && guard < 3) {
+      segments.push({
+        date: cursor,
+        startTime: '00:00',
+        endTime: '24:00',
+        duration: 1440,
+        isSplit: true
+      });
+      cursor = shiftDate(cursor, 1);
+      guard += 1;
+    }
+
+    if (eMin > 0) {
+      segments.push({
+        date: eDate,
+        startTime: '00:00',
+        endTime,
+        duration: eMin,
+        isSplit: true
+      });
+    }
+    return segments;
   }
 
   function formatMinutes(totalMinutes) {
@@ -176,7 +242,9 @@
     getWeekdayLabel,
     calcDaysSinceBirth,
     formatAgeDetail,
+    toMinutes,
     calcSleepMinutes,
+    splitOvernightSleep,
     formatMinutes,
     getWeekDates,
     getYearMonthStr,
