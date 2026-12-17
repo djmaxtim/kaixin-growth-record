@@ -1938,3 +1938,12 @@ body.elder-mode .back-to-top {
   right: 16px;
   bottom: calc(84px + env(safe-area-inset-bottom, 0px));
 }
+
+/* 页面左右滑动切页丝滑过渡 */
+.app-shell {
+  overflow-x: hidden;
+}
+
+.main-scroll.tab-animating {
+  will-change: transform, opacity;
+}

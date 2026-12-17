@@ -241,14 +241,50 @@
   }
 
   const TAB_ORDER = ['daily', 'health', 'stats'];
+  let tabAnimTimer = null;
 
   function updateBackToTopVisibility() {
     if (!backToTopBtn) return;
     backToTopBtn.classList.toggle('hidden', (mainEl.scrollTop || 0) <= 220);
   }
 
-  function switchTab(nextTab) {
+  function resetMainTransform() {
+    clearTimeout(tabAnimTimer);
+    mainEl.classList.remove('tab-animating');
+    mainEl.style.transition = '';
+    mainEl.style.transform = '';
+    mainEl.style.opacity = '';
+  }
+
+  function animateIncomingTab(direction) {
+    // direction: 1 (从右向左滑入), -1 (从左向右滑入)
+    if (!direction) return;
+    clearTimeout(tabAnimTimer);
+    mainEl.classList.add('tab-animating');
+    mainEl.style.transition = 'none';
+    mainEl.style.transform = `translate3d(${direction > 0 ? '22%' : '-22%'}, 0, 0)`;
+    mainEl.style.opacity = '0.35';
+
+    const run = () => {
+      mainEl.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out';
+      mainEl.style.transform = 'translate3d(0, 0, 0)';
+      mainEl.style.opacity = '1';
+      tabAnimTimer = setTimeout(resetMainTransform, 260);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(run));
+    } else {
+      run();
+    }
+  }
+
+  function switchTab(nextTab, slideDir) {
     if (TAB_ORDER.indexOf(nextTab) === -1) return;
+    const prevTab = state.tab === 'vaccine' ? 'health' : state.tab;
+    const prevIdx = TAB_ORDER.indexOf(prevTab);
+    const nextIdx = TAB_ORDER.indexOf(nextTab);
+    const dir = slideDir !== undefined ? slideDir : (prevIdx >= 0 && nextIdx !== prevIdx ? (nextIdx > prevIdx ? 1 : -1) : 0);
+
     state.tab = nextTab;
     document.querySelectorAll('.nav-item').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === nextTab);
@@ -256,6 +292,11 @@
     render();
     mainEl.scrollTop = 0;
     updateBackToTopVisibility();
+    if (dir !== 0) {
+      animateIncomingTab(dir);
+    } else {
+      resetMainTransform();
+    }
   }
 
   /* 底部导航切换 */
@@ -279,13 +320,15 @@
     };
   }
 
-  /* 左右滑动切换底部 3 大页面（今日记录 ↔ 健康档案 ↔ 成长汇总） */
+  /* 左右滑动切换底部 3 大页面（支持跟手拖拽 + 边缘回弹 + 丝滑滑入滑出） */
   (function bindTabSwipeGesture() {
     if (!mainEl || !mainEl.addEventListener) return;
     let startX = 0;
     let startY = 0;
+    let lastDx = 0;
     let startTime = 0;
     let tracking = false;
+    let axisLocked = ''; // '' | 'x' | 'y'
 
     const isAnyOverlayOpen = () => {
       if (!modalOverlay.classList.contains('hidden')) return true;
@@ -306,32 +349,108 @@
       return false;
     };
 
+    const snapBack = () => {
+      mainEl.classList.add('tab-animating');
+      mainEl.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+      mainEl.style.transform = 'translate3d(0, 0, 0)';
+      mainEl.style.opacity = '1';
+      clearTimeout(tabAnimTimer);
+      tabAnimTimer = setTimeout(resetMainTransform, 240);
+    };
+
     mainEl.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1 || isAnyOverlayOpen() || isInsideHorizontalScroller(e.target)) {
         tracking = false;
+        axisLocked = '';
         return;
       }
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
+      lastDx = 0;
       startTime = Date.now();
       tracking = true;
+      axisLocked = '';
     }, { passive: true });
 
-    mainEl.addEventListener('touchend', (e) => {
-      if (!tracking || !e.changedTouches || !e.changedTouches.length) return;
+    mainEl.addEventListener('touchmove', (e) => {
+      if (!tracking || !e.touches || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+
+      if (!axisLocked) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+          axisLocked = 'x';
+          clearTimeout(tabAnimTimer);
+          mainEl.classList.add('tab-animating');
+          mainEl.style.transition = 'none';
+        } else {
+          axisLocked = 'y';
+          tracking = false;
+          return;
+        }
+      }
+
+      if (axisLocked !== 'x') return;
+      lastDx = dx;
+      const curIdx = TAB_ORDER.indexOf(state.tab === 'vaccine' ? 'health' : state.tab);
+      const hitLeftEdge = dx > 0 && curIdx <= 0;
+      const hitRightEdge = dx < 0 && curIdx >= TAB_ORDER.length - 1;
+      // 边缘增加阻尼回弹感，正常切换跟手平移
+      const offset = (hitLeftEdge || hitRightEdge)
+        ? Math.max(-44, Math.min(44, dx * 0.24))
+        : Math.max(-140, Math.min(140, dx * 0.65));
+      const fade = (hitLeftEdge || hitRightEdge) ? 1 : Math.max(0.72, 1 - Math.abs(offset) / 380);
+      mainEl.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+      mainEl.style.opacity = fade.toFixed(2);
+    }, { passive: true });
+
+    const finishTouch = (e) => {
+      if (!tracking) return;
       tracking = false;
+      const wasHorizontal = axisLocked === 'x';
+      axisLocked = '';
+      if (!e.changedTouches || !e.changedTouches.length) {
+        if (wasHorizontal) snapBack();
+        return;
+      }
+
       const dx = e.changedTouches[0].clientX - startX;
       const dy = e.changedTouches[0].clientY - startY;
       const dt = Date.now() - startTime;
-      if (dt > 650) return;
-      if (Math.abs(dx) < 65 || Math.abs(dy) > 85 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-
       const curIdx = TAB_ORDER.indexOf(state.tab === 'vaccine' ? 'health' : state.tab);
-      if (curIdx < 0) return;
-      if (dx < 0 && curIdx < TAB_ORDER.length - 1) {
-        switchTab(TAB_ORDER[curIdx + 1]);
-      } else if (dx > 0 && curIdx > 0) {
-        switchTab(TAB_ORDER[curIdx - 1]);
+      const isValidSwipe =
+        curIdx >= 0 &&
+        dt <= 700 &&
+        Math.abs(dy) <= 95 &&
+        Math.abs(dx) >= Math.abs(dy) * 1.35 &&
+        (Math.abs(dx) >= 58 || (Math.abs(dx) >= 34 && dt < 260));
+
+      if (isValidSwipe && dx < 0 && curIdx < TAB_ORDER.length - 1) {
+        const targetTab = TAB_ORDER[curIdx + 1];
+        mainEl.style.transition = 'transform 120ms cubic-bezier(0.4, 0, 1, 1), opacity 110ms ease-in';
+        mainEl.style.transform = 'translate3d(-26%, 0, 0)';
+        mainEl.style.opacity = '0';
+        clearTimeout(tabAnimTimer);
+        tabAnimTimer = setTimeout(() => switchTab(targetTab, 1), 115);
+      } else if (isValidSwipe && dx > 0 && curIdx > 0) {
+        const targetTab = TAB_ORDER[curIdx - 1];
+        mainEl.style.transition = 'transform 120ms cubic-bezier(0.4, 0, 1, 1), opacity 110ms ease-in';
+        mainEl.style.transform = 'translate3d(26%, 0, 0)';
+        mainEl.style.opacity = '0';
+        clearTimeout(tabAnimTimer);
+        tabAnimTimer = setTimeout(() => switchTab(targetTab, -1), 115);
+      } else if (wasHorizontal || Math.abs(lastDx) > 0) {
+        snapBack();
+      }
+    };
+
+    mainEl.addEventListener('touchend', finishTouch, { passive: true });
+    mainEl.addEventListener('touchcancel', () => {
+      if (tracking || axisLocked === 'x') {
+        tracking = false;
+        axisLocked = '';
+        snapBack();
       }
     }, { passive: true });
   })();
