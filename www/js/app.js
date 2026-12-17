@@ -35,6 +35,7 @@
   const photoCameraInput = document.getElementById('photoCameraInput');
   const photoAlbumInput = document.getElementById('photoAlbumInput');
   const photoLightbox = document.getElementById('photoLightbox');
+  const backToTopBtn = document.getElementById('backToTopBtn');
   const toastEl = document.getElementById('toast');
 
   let toastTimer = null;
@@ -239,15 +240,101 @@
     photoLightbox.classList.remove('hidden');
   }
 
+  const TAB_ORDER = ['daily', 'health', 'stats'];
+
+  function updateBackToTopVisibility() {
+    if (!backToTopBtn) return;
+    backToTopBtn.classList.toggle('hidden', (mainEl.scrollTop || 0) <= 220);
+  }
+
+  function switchTab(nextTab) {
+    if (TAB_ORDER.indexOf(nextTab) === -1) return;
+    state.tab = nextTab;
+    document.querySelectorAll('.nav-item').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === nextTab);
+    });
+    render();
+    mainEl.scrollTop = 0;
+    updateBackToTopVisibility();
+  }
+
   /* 底部导航切换 */
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.tab = btn.dataset.tab;
-      document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b === btn));
-      render();
-      mainEl.scrollTop = 0;
+      switchTab(btn.dataset.tab);
     });
   });
+
+  /* 右下角回到顶部悬浮按钮 */
+  if (mainEl && mainEl.addEventListener) {
+    mainEl.addEventListener('scroll', updateBackToTopVisibility, { passive: true });
+  }
+  if (backToTopBtn) {
+    backToTopBtn.onclick = () => {
+      if (mainEl.scrollTo) {
+        mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        mainEl.scrollTop = 0;
+      }
+    };
+  }
+
+  /* 左右滑动切换底部 3 大页面（今日记录 ↔ 健康档案 ↔ 成长汇总） */
+  (function bindTabSwipeGesture() {
+    if (!mainEl || !mainEl.addEventListener) return;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let tracking = false;
+
+    const isAnyOverlayOpen = () => {
+      if (!modalOverlay.classList.contains('hidden')) return true;
+      if (!posterOverlay.classList.contains('hidden')) return true;
+      if (!photoLightbox.classList.contains('hidden')) return true;
+      const twEl = document.getElementById('kaixinTimeWheelMask');
+      if (twEl && !twEl.classList.contains('hidden')) return true;
+      return false;
+    };
+
+    const isInsideHorizontalScroller = (target) => {
+      let node = target;
+      while (node && node !== mainEl && node !== document.body) {
+        if (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT') return true;
+        if (node.classList && (node.classList.contains('temp-chart-wrap') || node.classList.contains('wheel-col'))) return true;
+        node = node.parentElement;
+      }
+      return false;
+    };
+
+    mainEl.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1 || isAnyOverlayOpen() || isInsideHorizontalScroller(e.target)) {
+        tracking = false;
+        return;
+      }
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      startTime = Date.now();
+      tracking = true;
+    }, { passive: true });
+
+    mainEl.addEventListener('touchend', (e) => {
+      if (!tracking || !e.changedTouches || !e.changedTouches.length) return;
+      tracking = false;
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      const dt = Date.now() - startTime;
+      if (dt > 650) return;
+      if (Math.abs(dx) < 65 || Math.abs(dy) > 85 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+
+      const curIdx = TAB_ORDER.indexOf(state.tab === 'vaccine' ? 'health' : state.tab);
+      if (curIdx < 0) return;
+      if (dx < 0 && curIdx < TAB_ORDER.length - 1) {
+        switchTab(TAB_ORDER[curIdx + 1]);
+      } else if (dx > 0 && curIdx > 0) {
+        switchTab(TAB_ORDER[curIdx - 1]);
+      }
+    }, { passive: true });
+  })();
 
   function applyElderModeClass() {
     if (document.body && S.getElderMode) {
@@ -377,7 +464,7 @@
 
     const exerciseCardHtml = renderDailyCard('🤸', '#FFF7E4', '早教与锻炼', summary.exerciseCount ? `${summary.exerciseCount} 项` : '暂无记录', 'exercise', '+ 记早教', activeExercises, (it) => `
           <div class="record-time">${esc(it.time)}</div>
-          <div class="record-main" data-edit="exercise" data-id="${it.id}">
+          <div class="record-main">
             <div class="record-top">
               <span class="tag tag-amber">${esc(it.category)}</span>
               ${it.duration ? `<span class="record-sub">${it.duration} 分钟</span>` : ''}
@@ -385,19 +472,25 @@
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
-          <button class="record-del" data-del="exercises" data-id="${it.id}">×</button>
+          <div class="record-actions">
+            <button type="button" class="record-edit-btn" data-edit="exercise" data-id="${it.id}" aria-label="修改">✎</button>
+            <button type="button" class="record-del" data-del="exercises" data-id="${it.id}" aria-label="删除">×</button>
+          </div>
         `, true);
 
     const careCardHtml = renderDailyCard('🛁', '#FFF0F5', '当日护理', summary.careCount ? `${summary.careCount} 项` : '暂无记录', 'care', '+ 记护理', activeCares, (it) => `
           <div class="record-time">${esc(it.time)}</div>
-          <div class="record-main" data-edit="care" data-id="${it.id}">
+          <div class="record-main">
             <div class="record-top">
               <span class="tag tag-pink">${esc(it.category)}</span>
               ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
-          <button class="record-del" data-del="cares" data-id="${it.id}">×</button>
+          <div class="record-actions">
+            <button type="button" class="record-edit-btn" data-edit="care" data-id="${it.id}" aria-label="修改">✎</button>
+            <button type="button" class="record-del" data-del="cares" data-id="${it.id}" aria-label="删除">×</button>
+          </div>
         `, true);
 
     const photoCardHtml = `
@@ -450,13 +543,16 @@
           ${todayWeights.length ? `
             <div class="record-list" style="margin-top:10px">
               ${todayWeights.map((w) => `
-                <div class="record-item">
+                <div class="record-item" data-edit="weight" data-id="${w.id}">
                   <div class="record-time">当日</div>
-                  <div class="record-main" data-edit="weight" data-id="${w.id}">
+                  <div class="record-main">
                     <div class="record-top"><span class="record-strong">${w.weight} kg</span><span class="tag tag-mint">已记录</span></div>
                     ${w.note ? `<div class="record-note">${esc(w.note)}</div>` : ''}
                   </div>
-                  <button class="record-del" data-del="weights" data-id="${w.id}">×</button>
+                  <div class="record-actions">
+                    <button type="button" class="record-edit-btn" data-edit="weight" data-id="${w.id}" aria-label="修改">✎</button>
+                    <button type="button" class="record-del" data-del="weights" data-id="${w.id}" aria-label="删除">×</button>
+                  </div>
                 </div>
               `).join('')}
             </div>
@@ -567,7 +663,7 @@
 
         ${renderDailyCard('🍼', '#FFF0EB', '喝奶记录', `共 ${summary.totalMilk} ml`, 'feeding', '+ 记喝奶', activeFeedings, (it) => `
           <div class="record-time">${esc(it.time)}</div>
-          <div class="record-main" data-edit="feeding" data-id="${it.id}">
+          <div class="record-main">
             <div class="record-top">
               <span class="record-strong">${it.amount} ml</span>
               <span class="tag tag-peach">${esc(it.type)}</span>
@@ -575,19 +671,25 @@
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
-          <button class="record-del" data-del="feedings" data-id="${it.id}">×</button>
+          <div class="record-actions">
+            <button type="button" class="record-edit-btn" data-edit="feeding" data-id="${it.id}" aria-label="修改">✎</button>
+            <button type="button" class="record-del" data-del="feedings" data-id="${it.id}" aria-label="删除">×</button>
+          </div>
         `, false)}
 
         ${renderDailyCard('🧷', '#ECF6FF', '纸尿裤记录', `小便${summary.peeCount} · 大便${summary.poopCount}`, 'diaper', '+ 换尿裤', activeDiapers, (it) => `
           <div class="record-time">${esc(it.time)}</div>
-          <div class="record-main" data-edit="diaper" data-id="${it.id}">
+          <div class="record-main">
             <div class="record-top">
               <span class="tag ${it.type === 'poop' ? 'tag-amber' : it.type === 'both' ? 'tag-pink' : 'tag-blue'}">${it.type === 'poop' ? '💩 大便' : it.type === 'both' ? '🧷 大小便' : '💧 小便'}</span>
               ${(it.updatedBy || it.recordedBy) ? `<span class="recorder-pill">${esc(it.updatedBy || it.recordedBy)}记</span>` : ''}
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
-          <button class="record-del" data-del="diapers" data-id="${it.id}">×</button>
+          <div class="record-actions">
+            <button type="button" class="record-edit-btn" data-edit="diaper" data-id="${it.id}" aria-label="修改">✎</button>
+            <button type="button" class="record-del" data-del="diapers" data-id="${it.id}" aria-label="删除">×</button>
+          </div>
         `, false)}
 
         <!-- 睡眠时间（支持一键开始/结束计时 + 手动填写） -->
@@ -627,9 +729,9 @@
           ${!activeSleeps.length
             ? '<div class="empty-tip">暂无睡眠记录，可点上方「开始」或右上角「+ 手动记」</div>'
             : `<div class="record-list">${activeSleeps.map((it) => `
-              <div class="record-item">
+              <div class="record-item" data-edit="sleep" data-id="${it.id}">
                 <div class="record-time wide">${esc(it.rangeText)}</div>
-                <div class="record-main" data-edit="sleep" data-id="${it.id}">
+                <div class="record-main">
                   <div class="record-top">
                     <span class="record-strong">${esc(it.durationText)}</span>
                     <span class="tag tag-purple">${esc(it.type || '小睡')}</span>
@@ -638,14 +740,17 @@
                   </div>
                   ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
                 </div>
-                <button class="record-del" data-del="sleeps" data-id="${it.id}">×</button>
+                <div class="record-actions">
+                  <button type="button" class="record-edit-btn" data-edit="sleep" data-id="${it.id}" aria-label="修改">✎</button>
+                  <button type="button" class="record-del" data-del="sleeps" data-id="${it.id}" aria-label="删除">×</button>
+                </div>
               </div>
             `).join('')}</div>`}
         </div>
 
         ${renderDailyCard('💊', '#E9FAF3', '每日补剂', summary.supplementCount ? `已记录 ${summary.supplementCount} 项` : '暂无记录', 'supplement', '+ 记补剂', activeSupplements, (it) => `
           <div class="record-time">${esc(it.time)}</div>
-          <div class="record-main" data-edit="supplement" data-id="${it.id}">
+          <div class="record-main">
             <div class="record-top">
               <span class="tag tag-mint">${esc(it.category)}</span>
               ${it.dose ? `<span class="record-sub">${esc(it.dose)}</span>` : ''}
@@ -653,7 +758,10 @@
             </div>
             ${it.note ? `<div class="record-note">${esc(it.note)}</div>` : ''}
           </div>
-          <button class="record-del" data-del="supplements" data-id="${it.id}">×</button>
+          <div class="record-actions">
+            <button type="button" class="record-edit-btn" data-edit="supplement" data-id="${it.id}" aria-label="修改">✎</button>
+            <button type="button" class="record-del" data-del="supplements" data-id="${it.id}" aria-label="删除">×</button>
+          </div>
         `, true)}
 
         ${isElder ? `
@@ -688,7 +796,7 @@
           ? ''
           : (!list.length
             ? '<div class="empty-tip">暂无记录，点击右上角添加</div>'
-            : `<div class="record-list">${list.map((it) => `<div class="record-item">${itemFn(it)}</div>`).join('')}</div>`)}
+            : `<div class="record-list">${list.map((it) => `<div class="record-item" data-edit="${type}" data-id="${it.id}">${itemFn(it)}</div>`).join('')}</div>`)}
       </div>
     `;
   }
@@ -821,10 +929,15 @@
       btn.onclick = () => openRecordModal(btn.dataset.add, '');
     });
     mainEl.querySelectorAll('[data-edit]').forEach((el) => {
-      el.onclick = () => openRecordModal(el.dataset.edit, el.dataset.id);
+      el.onclick = (e) => {
+        if (e && e.target && e.target.closest && e.target.closest('[data-del]')) return;
+        if (e && e.stopPropagation) e.stopPropagation();
+        openRecordModal(el.dataset.edit, el.dataset.id);
+      };
     });
     mainEl.querySelectorAll('[data-del]').forEach((btn) => {
-      btn.onclick = () => {
+      btn.onclick = (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
         if (!confirm('确定要删除这条记录吗？')) return;
         const field = btn.dataset.del;
         const id = btn.dataset.id;
@@ -2166,11 +2279,13 @@
           <div class="form-group"><label class="form-label">性状/备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" placeholder="如：金黄色软便" /></div>
         `;
       } else if (type === 'supplement') {
+        const suppOpts = S.getSupplementOptions();
+        const customSuppVal = (target && target.category && suppOpts.indexOf(target.category) === -1) ? target.category : '';
         body = `
           <div class="form-group">
             <label class="form-label">补剂类别</label>
-            <div class="chip-list">${S.getSupplementOptions().map((c) => `<span class="chip ${selChip === c ? 'active' : ''}" data-chip="${c}">${c}</span>`).join('')}</div>
-            <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义补剂类别" />
+            <div class="chip-list">${suppOpts.map((c) => `<span class="chip ${selChip === c ? 'active' : ''}" data-chip="${c}">${c}</span>`).join('')}</div>
+            <input id="fCustom" class="form-input" style="margin-top:8px" value="${esc(customSuppVal)}" placeholder="或输入自定义补剂类别" />
           </div>
           <div class="form-row-2">
             <div class="form-group flex-1"><label class="form-label">服用时间</label>${renderTimeField('fTime', target ? target.time : nowTime)}</div>
@@ -2206,11 +2321,12 @@
           <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
         `;
       } else if (type === 'exercise') {
+        const customExVal = (target && target.category && S.EXERCISE_PRESETS.indexOf(target.category) === -1) ? target.category : '';
         body = `
           <div class="form-group">
             <label class="form-label">早教/锻炼项目</label>
             <div class="chip-list">${S.EXERCISE_PRESETS.map((c) => `<span class="chip ${selChip === c ? 'active' : ''}" data-chip="${c}">${c}</span>`).join('')}</div>
-            <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义项目" />
+            <input id="fCustom" class="form-input" style="margin-top:8px" value="${esc(customExVal)}" placeholder="或输入自定义项目" />
           </div>
           <div class="form-row-2">
             <div class="form-group flex-1"><label class="form-label">时间</label>${renderTimeField('fTime', target ? target.time : nowTime)}</div>
@@ -2219,11 +2335,12 @@
           <div class="form-group"><label class="form-label">备注（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>
         `;
       } else if (type === 'care') {
+        const customCareVal = (target && target.category && S.CARE_PRESETS.indexOf(target.category) === -1) ? target.category : '';
         body = `
           <div class="form-group">
             <label class="form-label">护理项目</label>
             <div class="chip-list">${S.CARE_PRESETS.map((c) => `<span class="chip ${selChip === c ? 'active' : ''}" data-chip="${c}">${c}</span>`).join('')}</div>
-            <input id="fCustom" class="form-input" style="margin-top:8px" placeholder="或输入自定义护理项" />
+            <input id="fCustom" class="form-input" style="margin-top:8px" value="${esc(customCareVal)}" placeholder="或输入自定义护理项" />
           </div>
           <div class="form-group"><label class="form-label">护理时间</label>${renderTimeField('fTime', target ? target.time : nowTime)}</div>
           <div class="form-group"><label class="form-label">详细说明（选填）</label><input id="fNote" class="form-input" value="${esc(target ? target.note : '')}" /></div>

@@ -1858,3 +1858,83 @@ body.elder-mode .btn-soft,
 body.elder-mode .btn-secondary { height: 50px; font-size: 17px; }
 body.elder-mode .wheel-item { font-size: 21px; }
 body.elder-mode .wheel-item.selected { font-size: 25px; }
+
+/* ==================== 记录编辑按钮 & 回到顶部悬浮图标 ==================== */
+.record-item[data-edit] {
+  cursor: pointer;
+  transition: background-color 0.12s ease, transform 0.1s ease;
+}
+
+.record-item[data-edit]:active {
+  background: #F6ECE6;
+  transform: scale(0.99);
+}
+
+.record-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+.record-edit-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: #FFF0EB;
+  color: #E06B49;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+.record-edit-btn:active {
+  transform: scale(0.92);
+  background: #FFE0D5;
+}
+
+body.elder-mode .record-edit-btn {
+  width: 34px;
+  height: 34px;
+  font-size: 16px;
+}
+
+.back-to-top {
+  position: fixed;
+  right: 16px;
+  bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1.5px solid #FFD4C4;
+  background: rgba(255, 255, 255, 0.94);
+  color: #FF7452;
+  box-shadow: 0 6px 18px rgba(255, 116, 82, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 60;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: transform 0.15s ease, opacity 0.2s ease;
+}
+
+.back-to-top:active {
+  transform: scale(0.92);
+  background: #FFF3EE;
+}
+
+body.elder-mode .back-to-top {
+  width: 52px;
+  height: 52px;
+  right: 16px;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
